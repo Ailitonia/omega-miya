@@ -9,6 +9,7 @@
 """
 
 import abc
+from collections.abc import Sequence
 
 from src.utils.booru_api.moebooru import BaseMoebooruAPI, KonachanAPI, KonachanSafeAPI, YandereAPI
 from ..internal import BaseArtworkProxy
@@ -35,12 +36,12 @@ class BaseMoebooruArtworkProxy(BaseArtworkProxy, abc.ABC):
         return await cls._get_api().get_resource_as_bytes(url=url, timeout=timeout)
 
     @classmethod
-    async def _random(cls, *, limit: int = 20) -> list[str | int]:
+    async def _random(cls, *, limit: int = 20) -> list[int]:
         artworks_data = await cls._get_api().posts_index(tags='order:random', limit=limit)
         return [x.id for x in artworks_data]
 
     @classmethod
-    async def _search(cls, keyword: str, *, page: int | None = None, **kwargs) -> list[str | int]:
+    async def _search(cls, keyword: str, *, page: int | None = None, **kwargs) -> list[int]:
         artworks_data = await cls._get_api().posts_index(tags=keyword, page=page, **kwargs)
         return [x.id for x in artworks_data]
 
@@ -153,12 +154,12 @@ class BaseMoebooruArtworkProxy(BaseArtworkProxy, abc.ABC):
         })
 
     @classmethod
-    async def _discovery(cls, *, limit: int = 20) -> list[str | int]:
+    async def _discovery(cls, *, limit: int = 20) -> list[int]:
         artworks_data = await cls._get_api().posts_show_popular_recent()
         return [x.id for x in artworks_data[:limit]]
 
     @classmethod
-    async def _recommend(cls, base_aid: str | int | None = None, *, limit: int = 20) -> list[str | int]:
+    async def _recommend(cls, base_aid: str | int | None = None, *, limit: int = 20) -> list[int]:
         if isinstance(base_aid, int) or (isinstance(base_aid, str) and base_aid.isdecimal()):
             artworks_data = (await cls._get_api().post_show_similar(id_=int(base_aid))).posts
         else:
@@ -166,17 +167,17 @@ class BaseMoebooruArtworkProxy(BaseArtworkProxy, abc.ABC):
         return [x.id for x in artworks_data[:limit]]
 
     @classmethod
-    async def _daily_ranking(cls, page: int) -> list[str | int]:
+    async def _daily_ranking(cls, page: int) -> list[int]:
         artworks_data = await cls._get_api().posts_show_popular_by_day()
         return [x.id for x in artworks_data]
 
     @classmethod
-    async def _weekly_ranking(cls, page: int) -> list[str | int]:
+    async def _weekly_ranking(cls, page: int) -> list[int]:
         artworks_data = await cls._get_api().posts_show_popular_by_week()
         return [x.id for x in artworks_data]
 
     @classmethod
-    async def _monthly_ranking(cls, page: int) -> list[str | int]:
+    async def _monthly_ranking(cls, page: int) -> list[int]:
         artworks_data = await cls._get_api().posts_show_popular_by_month()
         return [x.id for x in artworks_data]
 
@@ -186,12 +187,12 @@ class BaseMoebooruArtworkProxy(BaseArtworkProxy, abc.ABC):
         raise NotImplementedError
 
     @classmethod
-    async def _query_user_bookmark_artworks(cls, uid: str | int, page: int) -> list[str | int]:
+    async def _query_user_bookmark_artworks(cls, uid: str | int, page: int) -> Sequence[str | int]:
         # 源站无此功能, 不予实现
         raise NotImplementedError
 
     @classmethod
-    async def _query_follow_latest(cls, page: int, *, filter_tag: str | None = None) -> list[str | int]:
+    async def _query_follow_latest(cls, page: int, *, filter_tag: str | None = None) -> Sequence[str | int]:
         # 源站无此功能, 不予实现
         raise NotImplementedError
 

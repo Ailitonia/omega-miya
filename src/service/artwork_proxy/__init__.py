@@ -8,6 +8,7 @@
 @Software       : PyCharm
 """
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -26,7 +27,7 @@ from .sites import (
     YandereArtworkProxy,
 )
 
-_AVAILABLE_ARTWORK_PROXY: dict[str, type['BaseArtworkProxy']] = {
+_AVAILABLE_ARTWORK_PROXY: Mapping[str, type['BaseArtworkProxy']] = {
     x.get_origin_name(): x
     for x in [
         BilibiliDynamicPicArtworkProxy,

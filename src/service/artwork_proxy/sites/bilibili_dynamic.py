@@ -8,6 +8,7 @@
 @Software       : PyCharm
 """
 
+from collections.abc import Sequence
 from datetime import datetime
 
 from src.utils.bilibili_api import BilibiliDynamic
@@ -27,12 +28,12 @@ class BilibiliDynamicPicArtworkProxy(BaseArtworkProxy):
         return await BilibiliDynamic.get_resource_as_bytes(url=url, timeout=timeout)
 
     @classmethod
-    async def _random(cls, *, limit: int = 20) -> list[str | int]:
+    async def _random(cls, *, limit: int = 20) -> Sequence[str | int]:
         # 源站无此功能, 不予实现
         raise NotImplementedError
 
     @classmethod
-    async def _search(cls, keyword: str, *, page: int | None = None, **kwargs) -> list[str | int]:
+    async def _search(cls, keyword: str, *, page: int | None = None, **kwargs) -> Sequence[str | int]:
         # 源站无此功能, 不予实现
         raise NotImplementedError
 
@@ -92,7 +93,7 @@ class BilibiliDynamicPicArtworkProxy(BaseArtworkProxy):
 
     async def get_std_desc(self, *, split_len: int = 128) -> str:
         artwork_data = await self.query()
-        return artwork_data.description[:split_len]
+        return artwork_data.description[:split_len] if artwork_data.description else ''
 
     async def get_std_preview_desc(self, *, split_len: int = 12) -> str:
         artwork_data = await self.query()
@@ -104,27 +105,27 @@ class BilibiliDynamicPicArtworkProxy(BaseArtworkProxy):
         raise NotImplementedError
 
     @classmethod
-    async def _discovery(cls, *, limit: int = 20) -> list[str | int]:
+    async def _discovery(cls, *, limit: int = 20) -> Sequence[str | int]:
         # 源站无此功能, 不予实现
         raise NotImplementedError
 
     @classmethod
-    async def _recommend(cls, base_aid: str | int | None = None, *, limit: int = 20) -> list[str | int]:
+    async def _recommend(cls, base_aid: str | int | None = None, *, limit: int = 20) -> Sequence[str | int]:
         # 源站无此功能, 不予实现
         raise NotImplementedError
 
     @classmethod
-    async def _daily_ranking(cls, page: int) -> list[str | int]:
+    async def _daily_ranking(cls, page: int) -> Sequence[str | int]:
         # 源站无此功能, 不予实现
         raise NotImplementedError
 
     @classmethod
-    async def _weekly_ranking(cls, page: int) -> list[str | int]:
+    async def _weekly_ranking(cls, page: int) -> Sequence[str | int]:
         # 源站无此功能, 不予实现
         raise NotImplementedError
 
     @classmethod
-    async def _monthly_ranking(cls, page: int) -> list[str | int]:
+    async def _monthly_ranking(cls, page: int) -> Sequence[str | int]:
         # 源站无此功能, 不予实现
         raise NotImplementedError
 
@@ -134,12 +135,12 @@ class BilibiliDynamicPicArtworkProxy(BaseArtworkProxy):
         raise NotImplementedError
 
     @classmethod
-    async def _query_user_bookmark_artworks(cls, uid: str | int, page: int) -> list[str | int]:
+    async def _query_user_bookmark_artworks(cls, uid: str | int, page: int) -> Sequence[str | int]:
         # 源站无此功能, 不予实现
         raise NotImplementedError
 
     @classmethod
-    async def _query_follow_latest(cls, page: int, *, filter_tag: str | None = None) -> list[str | int]:
+    async def _query_follow_latest(cls, page: int, *, filter_tag: str | None = None) -> Sequence[str | int]:
         # 源站无此功能, 不予实现
         raise NotImplementedError
 

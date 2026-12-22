@@ -11,6 +11,7 @@
 import asyncio
 import hashlib
 import re
+from collections.abc import Sequence
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -167,11 +168,11 @@ def proxy_factory() -> SimpleNamespace:
             return await hooks.get_resource_as_bytes(url, timeout=timeout)
 
         @classmethod
-        async def _random(cls, *, limit: int = 20) -> list[str | int]:
+        async def _random(cls, *, limit: int = 20) -> Sequence[str | int]:
             return await hooks.random(limit=limit)
 
         @classmethod
-        async def _search(cls, keyword: str, *, page: int | None = None, **kwargs) -> list[str | int]:
+        async def _search(cls, keyword: str, *, page: int | None = None, **kwargs) -> Sequence[str | int]:
             return await hooks.search(keyword, page=page, **kwargs)
 
         async def _query(self):
@@ -188,23 +189,23 @@ def proxy_factory() -> SimpleNamespace:
             return await hooks.query_pool(pool_id)
 
         @classmethod
-        async def _discovery(cls, *, limit: int = 20) -> list[str | int]:
+        async def _discovery(cls, *, limit: int = 20) -> Sequence[str | int]:
             return await hooks.discovery(limit=limit)
 
         @classmethod
-        async def _recommend(cls, base_aid: str | int | None = None, *, limit: int = 20) -> list[str | int]:
+        async def _recommend(cls, base_aid: str | int | None = None, *, limit: int = 20) -> Sequence[str | int]:
             return await hooks.recommend(base_aid=base_aid, limit=limit)
 
         @classmethod
-        async def _daily_ranking(cls, page: int) -> list[str | int]:
+        async def _daily_ranking(cls, page: int) -> Sequence[str | int]:
             return await hooks.daily_ranking(page)
 
         @classmethod
-        async def _weekly_ranking(cls, page: int) -> list[str | int]:
+        async def _weekly_ranking(cls, page: int) -> Sequence[str | int]:
             return await hooks.weekly_ranking(page)
 
         @classmethod
-        async def _monthly_ranking(cls, page: int) -> list[str | int]:
+        async def _monthly_ranking(cls, page: int) -> Sequence[str | int]:
             return await hooks.monthly_ranking(page)
 
         @classmethod
@@ -212,11 +213,11 @@ def proxy_factory() -> SimpleNamespace:
             return await hooks.query_user(uid)
 
         @classmethod
-        async def _query_user_bookmark_artworks(cls, uid: str | int, page: int) -> list[str | int]:
+        async def _query_user_bookmark_artworks(cls, uid: str | int, page: int) -> Sequence[str | int]:
             return await hooks.query_user_bookmark_artworks(uid, page)
 
         @classmethod
-        async def _query_follow_latest(cls, page: int, *, filter_tag: str | None = None) -> list[str | int]:
+        async def _query_follow_latest(cls, page: int, *, filter_tag: str | None = None) -> Sequence[str | int]:
             return await hooks.query_follow_latest(page, filter_tag=filter_tag)
 
     return SimpleNamespace(cls=_TestArtworkProxy, hooks=hooks)
@@ -1001,7 +1002,7 @@ class TestUserSpace:
     async def test_query_user_bookmark_artworks_clamps_page(
             self, proxy_factory: SimpleNamespace, page: int, expected_page: int,
     ):
-        proxy_factory.hooks.query_user_bookmark_artworks.return_value = ['1']
+        proxy_factory.hooks.query_user_bookmark_artworks.return_value = ('1',)
 
         result = await proxy_factory.cls.query_user_bookmark_artworks('456', page)
 
@@ -1009,7 +1010,7 @@ class TestUserSpace:
         assert [x.s_aid for x in result] == ['1']
 
     async def test_query_follow_latest_passthrough(self, proxy_factory: SimpleNamespace):
-        proxy_factory.hooks.query_follow_latest.return_value = ['9']
+        proxy_factory.hooks.query_follow_latest.return_value = ('9',)
 
         result = await proxy_factory.cls.query_follow_latest(2, filter_tag='tag')
 
@@ -1041,9 +1042,9 @@ class TestSiteListing:
             call_args: tuple, call_kwargs: dict[str, Any],
             expected_hook_call: tuple[tuple, dict[str, Any]],
     ):
-        """列表接口将 id 列表包装为实例并原样透传参数"""
+        """列表接口将 ID 序列包装为实例并原样透传参数"""
         hook = getattr(proxy_factory.hooks, hook_name)
-        hook.return_value = [1, 'a']
+        hook.return_value = (1, 'a')
 
         result = await getattr(proxy_factory.cls, method)(*call_args, **call_kwargs)
 
@@ -1061,7 +1062,7 @@ class TestSiteListing:
     )
     async def test_ranking_dispatch(self, proxy_factory: SimpleNamespace, mode: str, hook_name: str):
         hook = getattr(proxy_factory.hooks, hook_name)
-        hook.return_value = ['1']
+        hook.return_value = ('1',)
 
         result = await proxy_factory.cls.ranking(mode, 2)
 

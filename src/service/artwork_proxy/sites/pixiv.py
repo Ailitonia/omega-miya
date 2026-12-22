@@ -27,13 +27,13 @@ class PixivArtworkProxy(BaseArtworkProxy):
         return await PixivArtwork.get_resource_as_bytes(url=url, timeout=timeout)
 
     @classmethod
-    async def _random(cls, *, limit: int = 20) -> list[str | int]:
+    async def _random(cls, *, limit: int = 20) -> list[str]:
         artworks_data = await PixivArtwork.query_discovery_artworks()
         recommend_pids = list(artworks_data.recommend_pids)
         return random.sample(recommend_pids, k=min(limit, len(recommend_pids)))
 
     @classmethod
-    async def _search(cls, keyword: str, *, page: int | None = None, **kwargs) -> list[str | int]:
+    async def _search(cls, keyword: str, *, page: int | None = None, **kwargs) -> list[str]:
         page = 1 if page is None else page
         if kwargs:
             artworks_data = await PixivArtwork.search(word=keyword, page=page, **kwargs)
@@ -142,22 +142,37 @@ class PixivArtworkProxy(BaseArtworkProxy):
 
     @classmethod
     async def _query_pool(cls, pool_id: str | int) -> ArtworkPoolData:
-        pool_data = await Pixivision(aid=pool_id).query_article()
-        return ArtworkPoolData.model_validate({
-            'origin': cls._get_base_origin_name(),
-            'pool_id': str(pool_id),
-            'name': pool_data.title,
-            'description': pool_data.description,
-            'artwork_ids': [x.artwork_id for x in pool_data.artwork_list],
-        })
+        if not (pool_id := str(pool_id)).isdecimal():
+            raise ValueError('Invalid pool_id')
+
+        # Pixivision 特辑文章 ID 一般为 4-5 位纯数字, Pixiv 珍藏册 ID 一般为 20 位纯数字, 长度自适应匹配
+        if 2 <= len(pool_id) <= 10:
+            pool_data = await Pixivision(aid=pool_id).query_article()
+            return ArtworkPoolData.model_validate({
+                'origin': 'pixivision',
+                'pool_id': pool_id,
+                'name': pool_data.title,
+                'description': pool_data.description,
+                'artwork_ids': [x.artwork_id for x in pool_data.artwork_list],
+            })
+        elif 16 <= len(pool_id) <= 24:
+            pool_data = await PixivArtwork.query_collection(cid=pool_id)
+            return ArtworkPoolData.model_validate({
+                'origin': cls._get_base_origin_name(),
+                'pool_id': pool_id,
+                'name': pool_data.collection_detail.title,
+                'artwork_ids': pool_data.collection_illust_ids,
+            })
+        else:
+            raise ValueError('Invalid pool_id')
 
     @classmethod
-    async def _discovery(cls, *, limit: int = 20) -> list[str | int]:
+    async def _discovery(cls, *, limit: int = 20) -> list[str]:
         artwork_ids = (await PixivArtwork.query_discovery_artworks(limit=limit)).recommend_pids
         return list(artwork_ids[:limit])
 
     @classmethod
-    async def _recommend(cls, base_aid: str | int | None = None, *, limit: int = 20) -> list[str | int]:
+    async def _recommend(cls, base_aid: str | int | None = None, *, limit: int = 20) -> list[str]:
         if isinstance(base_aid, int) or (isinstance(base_aid, str) and base_aid.isdecimal()):
             artwork_ids = (await PixivArtwork(pid=base_aid).query_recommend(init_limit=limit)).illust_ids
         else:
@@ -165,17 +180,17 @@ class PixivArtworkProxy(BaseArtworkProxy):
         return list(artwork_ids[:limit])
 
     @classmethod
-    async def _daily_ranking(cls, page: int) -> list[str | int]:
+    async def _daily_ranking(cls, page: int) -> list[str]:
         ranking_data = await PixivArtwork.query_ranking(mode='daily', page=page, content='illust')
         return [x.illust_id for x in ranking_data.contents]
 
     @classmethod
-    async def _weekly_ranking(cls, page: int) -> list[str | int]:
+    async def _weekly_ranking(cls, page: int) -> list[str]:
         ranking_data = await PixivArtwork.query_ranking(mode='weekly', page=page, content='illust')
         return [x.illust_id for x in ranking_data.contents]
 
     @classmethod
-    async def _monthly_ranking(cls, page: int) -> list[str | int]:
+    async def _monthly_ranking(cls, page: int) -> list[str]:
         ranking_data = await PixivArtwork.query_ranking(mode='monthly', page=page, content='illust')
         return [x.illust_id for x in ranking_data.contents]
 
@@ -191,11 +206,11 @@ class PixivArtworkProxy(BaseArtworkProxy):
         })
 
     @classmethod
-    async def _query_user_bookmark_artworks(cls, uid: str | int, page: int) -> list[str | int]:
+    async def _query_user_bookmark_artworks(cls, uid: str | int, page: int) -> list[str]:
         return list((await PixivUser(uid=uid).query_user_bookmarks(page=page)).illust_ids)
 
     @classmethod
-    async def _query_follow_latest(cls, page: int, *, filter_tag: str | None = None) -> list[str | int]:
+    async def _query_follow_latest(cls, page: int, *, filter_tag: str | None = None) -> list[str]:
         return list(
             (await PixivArtwork.query_following_user_latest_illust(page=page, tag=filter_tag)).illust_ids
         )

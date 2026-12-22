@@ -9,6 +9,7 @@
 """
 
 import random
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Self
 
 from ..internal import ArtworkPageParamType, BaseArtworkProxy
@@ -30,13 +31,13 @@ class LocalCollectedArtworkProxy(BaseArtworkProxy):
         raise NotImplementedError
 
     @classmethod
-    async def _random(cls, *, limit: int = 20) -> list[str | int]:
+    async def _random(cls, *, limit: int = 20) -> list[str]:
         artwork_path = cls._get_path_config().artwork_path
         all_files = artwork_path.list_all_files()
         return [file.name for file in random.sample(all_files, k=min(limit, len(all_files)))]
 
     @classmethod
-    async def _search(cls, keyword: str, *, page: int | None = None, **kwargs) -> list[str | int]:
+    async def _search(cls, keyword: str, *, page: int | None = None, **kwargs) -> list[str]:
         artwork_path = cls._get_path_config().artwork_path
         return [file.name for file in artwork_path.iter_all_files() if keyword in file.name]
 
@@ -115,23 +116,23 @@ class LocalCollectedArtworkProxy(BaseArtworkProxy):
         raise NotImplementedError
 
     @classmethod
-    async def _discovery(cls, *, limit: int = 20) -> list[str | int]:
+    async def _discovery(cls, *, limit: int = 20) -> Sequence[str | int]:
         raise NotImplementedError
 
     @classmethod
-    async def _recommend(cls, base_aid: str | int | None = None, *, limit: int = 20) -> list[str | int]:
+    async def _recommend(cls, base_aid: str | int | None = None, *, limit: int = 20) -> Sequence[str | int]:
         raise NotImplementedError
 
     @classmethod
-    async def _daily_ranking(cls, page: int) -> list[str | int]:
+    async def _daily_ranking(cls, page: int) -> Sequence[str | int]:
         raise NotImplementedError
 
     @classmethod
-    async def _weekly_ranking(cls, page: int) -> list[str | int]:
+    async def _weekly_ranking(cls, page: int) -> Sequence[str | int]:
         raise NotImplementedError
 
     @classmethod
-    async def _monthly_ranking(cls, page: int) -> list[str | int]:
+    async def _monthly_ranking(cls, page: int) -> Sequence[str | int]:
         raise NotImplementedError
 
     @classmethod
@@ -139,11 +140,11 @@ class LocalCollectedArtworkProxy(BaseArtworkProxy):
         raise NotImplementedError
 
     @classmethod
-    async def _query_user_bookmark_artworks(cls, uid: str | int, page: int) -> list[str | int]:
+    async def _query_user_bookmark_artworks(cls, uid: str | int, page: int) -> Sequence[str | int]:
         raise NotImplementedError
 
     @classmethod
-    async def _query_follow_latest(cls, page: int, *, filter_tag: str | None = None) -> list[str | int]:
+    async def _query_follow_latest(cls, page: int, *, filter_tag: str | None = None) -> Sequence[str | int]:
         raise NotImplementedError
 
 

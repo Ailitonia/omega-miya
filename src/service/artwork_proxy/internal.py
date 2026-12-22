@@ -200,13 +200,13 @@ class BaseArtworkProxy(abc.ABC):
 
     @classmethod
     @abc.abstractmethod
-    async def _random(cls, *, limit: int = 20) -> list[str | int]:
+    async def _random(cls, *, limit: int = 20) -> Sequence[str | int]:
         """内部方法, 从源站或 API 随机获取作品 ID 列表"""
         raise NotImplementedError
 
     @classmethod
     @abc.abstractmethod
-    async def _search(cls, keyword: str, *, page: int | None = None, **kwargs) -> list[str | int]:
+    async def _search(cls, keyword: str, *, page: int | None = None, **kwargs) -> Sequence[str | int]:
         """内部方法, 从源站或 API 根据关键词搜索作品 ID 列表"""
         raise NotImplementedError
 
@@ -344,7 +344,7 @@ class BaseArtworkProxy(abc.ABC):
 
     @classmethod
     @abc.abstractmethod
-    async def _discovery(cls, *, limit: int = 20) -> list[str | int]:
+    async def _discovery(cls, *, limit: int = 20) -> Sequence[str | int]:
         """内部方法, 获取首页/发现页/瀑布流作品"""
         raise NotImplementedError
 
@@ -355,7 +355,7 @@ class BaseArtworkProxy(abc.ABC):
 
     @classmethod
     @abc.abstractmethod
-    async def _recommend(cls, base_aid: str | int | None = None, *, limit: int = 20) -> list[str | int]:
+    async def _recommend(cls, base_aid: str | int | None = None, *, limit: int = 20) -> Sequence[str | int]:
         """内部方法, 获取推荐作品, 如未提供基准 Artwork ID, 则使用类似首页推荐机制进行获取"""
         raise NotImplementedError
 
@@ -366,19 +366,19 @@ class BaseArtworkProxy(abc.ABC):
 
     @classmethod
     @abc.abstractmethod
-    async def _daily_ranking(cls, page: int) -> list[str | int]:
+    async def _daily_ranking(cls, page: int) -> Sequence[str | int]:
         """内部方法, 获取每日榜单作品"""
         raise NotImplementedError
 
     @classmethod
     @abc.abstractmethod
-    async def _weekly_ranking(cls, page: int) -> list[str | int]:
+    async def _weekly_ranking(cls, page: int) -> Sequence[str | int]:
         """内部方法, 获取每周榜单作品"""
         raise NotImplementedError
 
     @classmethod
     @abc.abstractmethod
-    async def _monthly_ranking(cls, page: int) -> list[str | int]:
+    async def _monthly_ranking(cls, page: int) -> Sequence[str | int]:
         """内部方法, 获取每月榜单作品"""
         raise NotImplementedError
 
@@ -434,9 +434,9 @@ class BaseArtworkProxy(abc.ABC):
         return await cls._fast_query_user(uid=uid, use_cache=use_cache)
 
     @classmethod
-    async def _query_user_artworks(cls, uid: str | int) -> list[str | int]:
+    async def _query_user_artworks(cls, uid: str | int) -> list[str]:
         """内部方法, 获取用户作品列表"""
-        return list((await cls.query_user(uid=uid, use_cache=False)).artwork_ids)
+        return (await cls.query_user(uid=uid, use_cache=False)).artwork_ids
 
     @classmethod
     async def query_user_artworks(cls, uid: str | int) -> list[Self]:
@@ -445,7 +445,7 @@ class BaseArtworkProxy(abc.ABC):
 
     @classmethod
     @abc.abstractmethod
-    async def _query_user_bookmark_artworks(cls, uid: str | int, page: int) -> list[str | int]:
+    async def _query_user_bookmark_artworks(cls, uid: str | int, page: int) -> Sequence[str | int]:
         """内部方法, 获取用户收藏作品"""
         raise NotImplementedError
 
@@ -457,7 +457,7 @@ class BaseArtworkProxy(abc.ABC):
 
     @classmethod
     @abc.abstractmethod
-    async def _query_follow_latest(cls, page: int, *, filter_tag: str | None = None) -> list[str | int]:
+    async def _query_follow_latest(cls, page: int, *, filter_tag: str | None = None) -> Sequence[str | int]:
         """内部方法, 获取已关注的最新作品"""
         raise NotImplementedError
 

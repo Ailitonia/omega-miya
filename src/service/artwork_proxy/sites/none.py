@@ -8,6 +8,8 @@
 @Software       : PyCharm
 """
 
+from collections.abc import Sequence
+
 from ..internal import BaseArtworkProxy
 from ..models import ArtistUserData, ArtworkPoolData, ArtworkProxyData
 
@@ -24,11 +26,11 @@ class NoneArtworkProxy(BaseArtworkProxy):
         raise NotImplementedError
 
     @classmethod
-    async def _random(cls, *, limit: int = 20) -> list[str | int]:
+    async def _random(cls, *, limit: int = 20) -> Sequence[str | int]:
         raise NotImplementedError
 
     @classmethod
-    async def _search(cls, keyword: str, *, page: int | None = None, **kwargs) -> list[str | int]:
+    async def _search(cls, keyword: str, *, page: int | None = None, **kwargs) -> Sequence[str | int]:
         raise NotImplementedError
 
     async def _query(self) -> ArtworkProxyData:
@@ -45,23 +47,23 @@ class NoneArtworkProxy(BaseArtworkProxy):
         raise NotImplementedError
 
     @classmethod
-    async def _discovery(cls, *, limit: int = 20) -> list[str | int]:
+    async def _discovery(cls, *, limit: int = 20) -> Sequence[str | int]:
         raise NotImplementedError
 
     @classmethod
-    async def _recommend(cls, base_aid: str | int | None = None, *, limit: int = 20) -> list[str | int]:
+    async def _recommend(cls, base_aid: str | int | None = None, *, limit: int = 20) -> Sequence[str | int]:
         raise NotImplementedError
 
     @classmethod
-    async def _daily_ranking(cls, page: int) -> list[str | int]:
+    async def _daily_ranking(cls, page: int) -> Sequence[str | int]:
         raise NotImplementedError
 
     @classmethod
-    async def _weekly_ranking(cls, page: int) -> list[str | int]:
+    async def _weekly_ranking(cls, page: int) -> Sequence[str | int]:
         raise NotImplementedError
 
     @classmethod
-    async def _monthly_ranking(cls, page: int) -> list[str | int]:
+    async def _monthly_ranking(cls, page: int) -> Sequence[str | int]:
         raise NotImplementedError
 
     @classmethod
@@ -69,11 +71,11 @@ class NoneArtworkProxy(BaseArtworkProxy):
         raise NotImplementedError
 
     @classmethod
-    async def _query_user_bookmark_artworks(cls, uid: str | int, page: int) -> list[str | int]:
+    async def _query_user_bookmark_artworks(cls, uid: str | int, page: int) -> Sequence[str | int]:
         raise NotImplementedError
 
     @classmethod
-    async def _query_follow_latest(cls, page: int, *, filter_tag: str | None = None) -> list[str | int]:
+    async def _query_follow_latest(cls, page: int, *, filter_tag: str | None = None) -> Sequence[str | int]:
         raise NotImplementedError
 
 

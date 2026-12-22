@@ -8,6 +8,7 @@
 @Software       : PyCharm
 """
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING, Optional
 
 from src.exception import WebSourceException
@@ -79,7 +80,7 @@ class DanbooruArtworkProxy(BaseArtworkProxy):
             return cls._get_variant_page_file(variant=media_asset.variant_type_full)
 
     @classmethod
-    async def _random(cls, *, limit: int = 20) -> list[str | int]:
+    async def _random(cls, *, limit: int = 20) -> list[int]:
         # More likely to timeout due to increased database load.
         # artworks_data = await cls._get_api().posts_index(tags='order:random', limit=limit, **kwargs)
 
@@ -92,7 +93,7 @@ class DanbooruArtworkProxy(BaseArtworkProxy):
         return [x.id for x in artworks_data]
 
     @classmethod
-    async def _search(cls, keyword: str, *, page: int | None = None, **kwargs) -> list[str | int]:
+    async def _search(cls, keyword: str, *, page: int | None = None, **kwargs) -> list[int]:
         artworks_data = await cls._get_api().posts_index(tags=keyword, page=page, **kwargs)
         return [x.id for x in artworks_data]
 
@@ -207,27 +208,27 @@ class DanbooruArtworkProxy(BaseArtworkProxy):
         })
 
     @classmethod
-    async def _discovery(cls, *, limit: int = 20) -> list[str | int]:
+    async def _discovery(cls, *, limit: int = 20) -> list[int]:
         artworks_data = await cls._get_api().explore_popular_posts()
         return [x.id for x in artworks_data[:limit]]
 
     @classmethod
-    async def _recommend(cls, base_aid: str | int | None = None, *, limit: int = 20) -> list[str | int]:
+    async def _recommend(cls, base_aid: str | int | None = None, *, limit: int = 20) -> Sequence[str | int]:
         # 源站无此功能, 不予实现
         raise NotImplementedError
 
     @classmethod
-    async def _daily_ranking(cls, page: int) -> list[str | int]:
+    async def _daily_ranking(cls, page: int) -> Sequence[str | int]:
         # 源站无此功能, 不予实现
         raise NotImplementedError
 
     @classmethod
-    async def _weekly_ranking(cls, page: int) -> list[str | int]:
+    async def _weekly_ranking(cls, page: int) -> Sequence[str | int]:
         # 源站无此功能, 不予实现
         raise NotImplementedError
 
     @classmethod
-    async def _monthly_ranking(cls, page: int) -> list[str | int]:
+    async def _monthly_ranking(cls, page: int) -> Sequence[str | int]:
         # 源站无此功能, 不予实现
         raise NotImplementedError
 
@@ -237,12 +238,12 @@ class DanbooruArtworkProxy(BaseArtworkProxy):
         raise NotImplementedError
 
     @classmethod
-    async def _query_user_bookmark_artworks(cls, uid: str | int, page: int) -> list[str | int]:
+    async def _query_user_bookmark_artworks(cls, uid: str | int, page: int) -> Sequence[str | int]:
         # 源站无此功能, 不予实现
         raise NotImplementedError
 
     @classmethod
-    async def _query_follow_latest(cls, page: int, *, filter_tag: str | None = None) -> list[str | int]:
+    async def _query_follow_latest(cls, page: int, *, filter_tag: str | None = None) -> Sequence[str | int]:
         # 源站无此功能, 不予实现
         raise NotImplementedError
 
