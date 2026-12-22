@@ -95,8 +95,6 @@ class PixivSearchingResult(BasePixivModel):
 
     @property
     def artworks(self) -> list[_ArtworkData]:
-        if self.error:
-            raise ValueError('Search result status is error')
         return [
             data
             for content in (self.body.illustManga, self.body.illust, self.body.manga)

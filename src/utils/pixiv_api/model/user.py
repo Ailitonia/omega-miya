@@ -11,7 +11,7 @@
 from pydantic import Field, model_validator
 
 from src.compat import AnyHttpUrlStr as AnyHttpUrl
-from .base_model import BaseArtworkData, BaseNovelData, BasePixivModel, BaseUserData
+from .base_model import BaseArtworkData, BaseCollectionData, BaseNovelData, BasePixivModel, BaseUserData
 
 
 class PixivUserData(BasePixivModel):
@@ -26,11 +26,12 @@ class _UserProfileBody(BasePixivModel):
     illusts: dict[str, BaseArtworkData | None] = Field(default_factory=dict)
     manga: dict[str, BaseArtworkData | None] = Field(default_factory=dict)
     novels: dict[str, BaseNovelData | None] = Field(default_factory=dict)
+    collections: dict[str, BaseCollectionData | None] = Field(default_factory=dict)
 
     @model_validator(mode='before')
     @classmethod
     def _validate_content_is_none(cls, values):
-        """校验 illusts/manga/novels 值为空列表时转为空字典"""
+        """校验 illusts/manga/novels/collections 值为空列表时转为空字典"""
         if isinstance(values, dict):
             values = {k: ({} if isinstance(v, list) and not v else v) for k, v in values.items()}
         return values

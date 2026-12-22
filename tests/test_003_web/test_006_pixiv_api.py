@@ -13,7 +13,8 @@
 
 真实请求用例不使用固化样本 id, 样本动态取自 Session 上下文:
 用户为 Session 用户及其关注列表前 5 个用户; 作品为最新收藏与关注动态(最新发布)中首个可用作品;
-动图与合集型特辑从候选池有界扫描, 取样失败时相关用例跳过而非失败
+动图与合集型特辑从候选池有界扫描; 珍藏册从首页推荐候选有界扫描, 优先全年龄且非空的详情;
+取样失败时相关用例跳过而非失败
 @GitHub         : https://github.com/Ailitonia
 @Software       : PyCharm
 """
@@ -79,6 +80,36 @@ async def _fetch_artwork_sample(candidates: list[str], *, with_ugoira: bool = Fa
         if with_ugoira and raw_data['body']['illustType'] == 2:
             raw_ugoira = await throttled_get_json(url=api.ugoira_meta_url)
         return SimpleNamespace(api=api, raw_data=raw_data, raw_pages=raw_pages, raw_ugoira=raw_ugoira)
+    return None
+
+
+async def _fetch_collection_sample(candidates: list[str]) -> SimpleNamespace | None:
+    """按候选序抓取首个可用的非空珍藏册, 最多尝试前 5 个候选"""
+    from src.utils.pixiv_api import PixivCommon
+
+    for cid in candidates[:5]:
+        raw = await throttled_get_json(
+            url=f'{PixivCommon._get_root_url()}/ajax/collection/{cid}', params={'lang': 'zh'}
+        )
+        if raw.get('error'):
+            continue
+        body = raw.get('body')
+        sample = SimpleNamespace(cid=cid, raw=raw)
+        if not isinstance(body, dict):
+            return sample
+        thumbnails = body.get('thumbnails')
+        if not isinstance(thumbnails, dict) or not isinstance(thumbnails.get('illust'), list):
+            return sample
+        data = body.get('data')
+        detail = data.get('detail') if isinstance(data, dict) else None
+        tiles = detail.get('tiles') if isinstance(detail, dict) else None
+        if not isinstance(tiles, list):
+            return sample
+
+        has_illust_tiles = any(x.get('workId') and x.get('workType') == 'illust' for x in tiles)
+        if not thumbnails['illust'] and not has_illust_tiles:
+            continue
+        return sample
     return None
 
 
@@ -166,6 +197,42 @@ async def latest_artwork_sample(artwork_pool_sample: SimpleNamespace) -> SimpleN
 async def ugoira_artwork_sample(artwork_pool_sample: SimpleNamespace) -> SimpleNamespace | None:
     """动图作品样本(候选池前 10 条中首个动图, 无则 None)"""
     return await _fetch_artwork_sample(artwork_pool_sample.ugoira_candidates, with_ugoira=True)
+
+
+def _collection_candidates(raw_top: dict) -> list[str]:
+    """从珍藏册首页响应提取去重候选 CID, 并优先排列全年龄条目"""
+    body = raw_top.get('body') or {}
+    page = body.get('page') or {}
+    candidate_groups = [
+        page.get('recommendCollectionIds') or [],
+        page.get('everyoneCollectionIds') or [],
+        page.get('myCollectionIds') or [],
+        *(item.get('ids') or [] for item in page.get('tagRecommendCollectionIds') or []),
+    ]
+    candidates = list(dict.fromkeys(str(cid) for group in candidate_groups for cid in group))
+    x_restrict_map = {
+        str(item.get('id')): item.get('xRestrict') or 0
+        for item in (body.get('thumbnails') or {}).get('collection') or []
+    }
+    return sorted(candidates, key=lambda cid: bool(x_restrict_map.get(cid, 0)))
+
+
+@pytest.fixture(scope='module')
+async def top_collections_sample() -> SimpleNamespace:
+    """珍藏册首页样本及动态候选 CID(供首页与详情真实请求用例共用)"""
+    from src.utils.pixiv_api import PixivCommon
+
+    raw = await throttled_get_json(
+        url=f'{PixivCommon._get_root_url()}/ajax/top/collection', params={'lang': 'zh'}
+    )
+    return SimpleNamespace(raw=raw, candidates=_collection_candidates(raw))
+
+
+@pytest.fixture(scope='module')
+async def collection_sample(top_collections_sample: SimpleNamespace) -> SimpleNamespace | None:
+    """首个可用的非空珍藏册详情样本"""
+    assert_no_error(top_collections_sample.raw, 'top collections', hint='cookies may be invalid')
+    return await _fetch_collection_sample(top_collections_sample.candidates)
 
 
 @pytest.fixture(scope='module')
@@ -685,6 +752,100 @@ class TestPixivCommon:
         method_result = await PixivCommon.query_top_illust()
         assert method_result.error is False
         assert method_result.recommend_pids, 'top illust method returned empty pids'
+
+    async def test_query_top_collections(self, top_collections_sample: SimpleNamespace):
+        from src.utils.pixiv_api import PixivCommon
+        from src.utils.pixiv_api.model import PixivTopCollections
+
+        raw = top_collections_sample.raw
+        assert_no_error(raw, 'top collections', hint='cookies may be invalid')
+        body = raw['body']
+        page = body['page']
+
+        # raw 核验: 四类推荐索引与缩略图结构, ID 均应为数字
+        for key in ('myCollectionIds', 'recommendCollectionIds', 'everyoneCollectionIds'):
+            assert isinstance(page[key], list)
+            for cid in page[key][:10]:
+                assert_numeric(cid, key)
+        assert isinstance(page['tagRecommendCollectionIds'], list)
+        for item in page['tagRecommendCollectionIds'][:10]:
+            assert isinstance(item['tag'], str)
+            assert isinstance(item['ids'], list)
+            for cid in item['ids'][:10]:
+                assert_numeric(cid, 'tag recommend collection id')
+        assert isinstance(body['thumbnails']['collection'], list)
+        for item in body['thumbnails']['collection'][:5]:
+            assert_numeric(item['id'], 'collection id')
+            assert isinstance(item['xRestrict'], int)
+
+        # 模型交叉核验: 普通推荐、标签推荐与缩略图均忠实保留原始顺序
+        result = PixivTopCollections.model_validate(raw)
+        for key in ('myCollectionIds', 'recommendCollectionIds', 'everyoneCollectionIds'):
+            assert getattr(result.body.page, key) == [str(x) for x in page[key]]
+        assert [x.tag for x in result.body.page.tagRecommendCollectionIds] == [
+            x['tag'] for x in page['tagRecommendCollectionIds']
+        ]
+        assert [x.ids for x in result.body.page.tagRecommendCollectionIds] == [
+            [str(cid) for cid in x['ids']] for x in page['tagRecommendCollectionIds']
+        ]
+        assert [x.id for x in result.body.thumbnails.collection] == [
+            str(x['id']) for x in body['thumbnails']['collection']
+        ]
+
+        # 方法层核验(动态推荐, 仅核验结构与至少一类非空推荐)
+        method_result = await PixivCommon.query_top_collections()
+        assert method_result.error is False
+        assert (
+                method_result.body.page.myCollectionIds
+                or method_result.body.page.recommendCollectionIds
+                or method_result.body.page.everyoneCollectionIds
+                or method_result.body.page.tagRecommendCollectionIds
+        ), 'top collections method returned empty recommendations'
+
+    async def test_query_collection(self, collection_sample: SimpleNamespace | None):
+        from src.utils.pixiv_api import PixivCommon
+        from src.utils.pixiv_api.model import PixivCollection
+
+        if collection_sample is None:
+            pytest.skip('前 5 个候选无可用非空珍藏册')
+
+        cid = collection_sample.cid
+        raw = collection_sample.raw
+        assert_no_error(raw, f'collection {cid}', hint='cookies may be invalid')
+        body = raw['body']
+
+        # raw 核验: 详情应对应唯一珍藏册, 作品 tile 与缩略图覆盖同一 ID 集合
+        raw_collections = body['thumbnails']['collection']
+        assert len(raw_collections) == 1
+        assert str(raw_collections[0]['id']) == cid
+        raw_illust_ids = [str(x['id']) for x in body['thumbnails']['illust']]
+        raw_tile_ids = {
+            str(x['workId']) for x in body['data']['detail']['tiles']
+            if x.get('workId') and x.get('workType') == 'illust'
+        }
+        assert set(raw_illust_ids) == raw_tile_ids
+        assert raw_illust_ids, 'collection sample has no illust thumbnails'
+
+        # 模型交叉核验: 详情与有序 ID 均由同一份原始响应独立推导
+        result = PixivCollection.model_validate(raw)
+        assert result.collection_detail.id == cid
+        assert result.collection_illust_ids == raw_illust_ids
+
+        # 方法层核验: 两次请求间允许作品排序变化, 因此仅比较 CID 与 ID 集合
+        method_result = await PixivCommon.query_collection(cid=cid)
+        assert method_result.collection_detail.id == cid
+        assert method_result.collection_illust_ids, 'collection method returned empty illust ids'
+        assert set(method_result.collection_illust_ids) == set(raw_illust_ids)
+
+    async def test_query_collection_not_found(self):
+        from src.exception import WebSourceException
+        from src.utils.pixiv_api import PixivCommon
+
+        # 不存在/已删除的珍藏册: HTTP 404 或业务 error 均应统一包装为 WebSourceException
+        with pytest.raises(WebSourceException) as exc_info:
+            await PixivCommon.query_collection(cid='99999999999')
+        assert exc_info.value.status_code in (400, 404)
+        assert exc_info.value.message
 
     async def test_query_following_user_latest_illust(self, artwork_pool_sample: SimpleNamespace):
         from src.utils.pixiv_api import PixivCommon
@@ -1446,6 +1607,231 @@ def _make_illust_pages_raw() -> dict:
     }
 
 
+def _make_collection_item(cid: str | int) -> dict:
+    """离线构造珍藏册条目(完整覆盖详情模型所需字段)"""
+    return {
+        'id': cid,
+        'title': f'collection_{cid}',
+        'xRestrict': 0,
+        'tags': ['tag'],
+        'userId': '1',
+        'userName': 'user',
+        'profileImageUrl': 'https://i.pximg.net/profile.jpg',
+        'thumbnailImageUrl': 'https://i.pximg.net/collection.jpg',
+        'isBookmarkable': True,
+        'bookmarkData': None,
+        'status': 'published',
+        'language': 'zh',
+        'visibilityScope': 0,
+        'commentOff': False,
+        'isSpoiler': False,
+        'bookmarkCount': 0,
+        'viewCount': 0,
+        'citedDataHash': 'hash',
+        'publishedDateTime': '2026-12-01T00:00:00+09:00',
+    }
+
+
+def _make_collection_illust(pid: str | int) -> dict:
+    """离线构造珍藏册作品缩略图条目"""
+    return {
+        'id': pid,
+        'title': f'illust_{pid}',
+        'illustType': 0,
+        'aiType': 0,
+        'xRestrict': 0,
+        'restrict': 0,
+        'description': '',
+        'tags': [],
+        'userId': '1',
+        'userName': 'user',
+        'pixivId': 'user',
+        'profileImageUrl': 'https://i.pximg.net/profile.jpg',
+        'width': 1000,
+        'height': 1000,
+        'pageCount': 1,
+        'isBookmarkable': True,
+        'bookmarkData': None,
+        'alt': None,
+        'isUnlisted': False,
+        'isMasked': False,
+        'visibilityScope': 0,
+        'url': f'https://www.pixiv.net/artworks/{pid}',
+        'urls': {
+            '250x250': f'https://i.pximg.net/{pid}/250.jpg',
+            '360x360': f'https://i.pximg.net/{pid}/360.jpg',
+            '540x540': f'https://i.pximg.net/{pid}/540.jpg',
+            '1200x1200': f'https://i.pximg.net/{pid}/1200.jpg',
+        },
+        'createDate': '2026-12-01T00:00:00+09:00',
+        'updateDate': '2026-12-01T00:00:00+09:00',
+    }
+
+
+def _make_collection_tile(work_id: str | int, work_type: str | None = 'illust') -> dict:
+    """离线构造作品 tile, work_type=None 时可表示非作品 tile"""
+    return {
+        'id': f'tile_{work_type}_{work_id}',
+        'layout': {'position': {'x': 0, 'y': 0}, 'size': {'x': 1, 'y': 1}},
+        'status': 'published',
+        'type': 'work' if work_type is not None else 'text',
+        'workType': work_type,
+        'workId': str(work_id) if work_type is not None else None,
+    }
+
+
+def _make_collection_raw(
+        collection_id: str | int = '9001', *, error: bool = False, message: str = '',
+) -> dict:
+    """离线构造珍藏册详情响应(默认无作品, 用于接口行为核验)"""
+    collection = _make_collection_item(collection_id)
+    return {
+        'error': error,
+        'message': message,
+        'body': {
+            'tagTranslation': {},
+            'thumbnails': {'illust': [], 'collection': [collection]},
+            'users': [],
+            'data': {
+                'detail': {
+                    'tags': {
+                        'authorId': '1',
+                        'isLocked': False,
+                        'tags': [],
+                        'writable': False,
+                        'success': True,
+                    },
+                    'tiles': [],
+                },
+                'userCollections': {str(collection_id): collection},
+            },
+        },
+    }
+
+
+def _make_top_collections_raw(*, error: bool = False, message: str = '') -> dict:
+    """离线构造珍藏册首页响应(默认推荐列表为空)"""
+    return {
+        'error': error,
+        'message': message,
+        'body': {
+            'thumbnails': {'illust': [], 'collection': [_make_collection_item('9001')]},
+            'page': {
+                'myCollectionIds': [],
+                'recommendCollectionIds': [],
+                'everyoneCollectionIds': [],
+                'tagRecommendCollectionIds': [],
+            },
+        },
+    }
+
+
+class TestPixivCommonOffline:
+    """Pixiv 通用接口兼容性离线核验"""
+
+    async def test_search_legacy_lang_keyword(self, monkeypatch: pytest.MonkeyPatch):
+        # 保留既有 lang_ 关键字参数, 避免与珍藏册功能无关的公开签名破坏
+        from src.utils.pixiv_api import PixivCommon
+
+        async def _fake_get_json(cls, url: str, params: Any = None) -> Any:
+            return {'error': False, 'message': '', 'body': {}}
+
+        monkeypatch.setattr(PixivCommon, '_get_resource_as_json', classmethod(_fake_get_json))
+        result = await PixivCommon.search(word='tag', lang_='zh')
+        assert result.error is False
+
+
+class TestPixivCollectionOffline:
+    """Pixiv 珍藏册接口离线核验(monkeypatch JSON 传输边界, 无网络请求)"""
+
+    @staticmethod
+    def _patch_request(monkeypatch: pytest.MonkeyPatch, response: dict) -> list[tuple[str, Any]]:
+        from src.utils.pixiv_api import PixivCommon
+
+        calls = []
+
+        async def _fake_get_json(cls, url: str, params: Any = None) -> Any:
+            calls.append((url, params))
+            return response
+
+        monkeypatch.setattr(PixivCommon, '_get_resource_as_json', classmethod(_fake_get_json))
+        return calls
+
+    @pytest.mark.parametrize('body', [None, {}, {'thumbnails': {'illust': []}}], ids=['null', 'empty', 'missing_data'])
+    async def test_fetch_collection_sample_does_not_skip_malformed_success(
+            self, monkeypatch: pytest.MonkeyPatch, body: Any,
+    ):
+        # 成功标记下的结构缺失属于接口兼容性异常, 不得作为空珍藏册跳过
+        raw = {'error': False, 'message': '', 'body': body}
+
+        async def _fake_get_json(url: str, params: Any = None) -> Any:
+            return raw
+
+        monkeypatch.setattr(
+            'tests.test_003_web.test_006_pixiv_api.throttled_get_json', _fake_get_json
+        )
+        sample = await _fetch_collection_sample(['9001'])
+        assert sample is not None
+        assert sample.cid == '9001'
+        assert sample.raw is raw
+
+    async def test_query_collection(self, monkeypatch: pytest.MonkeyPatch):
+        # 成功响应应解析为公开模型, 并请求带语言参数的指定珍藏册 URL
+        from src.utils.pixiv_api import PixivCommon
+        from src.utils.pixiv_api.model import PixivCollection
+
+        calls = self._patch_request(monkeypatch, _make_collection_raw(collection_id=9001))
+        result = await PixivCommon.query_collection('9001', lang='en')
+
+        assert isinstance(result, PixivCollection)
+        assert result.collection_detail.id == '9001'
+        assert calls == [('https://www.pixiv.net/ajax/collection/9001', {'lang': 'en'})]
+
+    async def test_query_top_collections(self, monkeypatch: pytest.MonkeyPatch):
+        # 首页成功响应应保留推荐 ID, 并请求带语言参数的珍藏册首页 URL
+        from src.utils.pixiv_api import PixivCommon
+        from src.utils.pixiv_api.model import PixivTopCollections
+
+        raw = _make_top_collections_raw()
+        raw['body']['page']['recommendCollectionIds'] = ['9001', '9002']
+        calls = self._patch_request(monkeypatch, raw)
+        result = await PixivCommon.query_top_collections(lang='en')
+
+        assert isinstance(result, PixivTopCollections)
+        assert result.body.page.recommendCollectionIds == ['9001', '9002']
+        assert calls == [('https://www.pixiv.net/ajax/top/collection', {'lang': 'en'})]
+
+    async def test_query_collection_api_error(self, monkeypatch: pytest.MonkeyPatch):
+        # 接口返回业务错误时应转换为模块统一异常, 不得将 error 模型作为成功结果返回
+        from src.exception import WebSourceException
+        from src.utils.pixiv_api import PixivCommon
+
+        self._patch_request(
+            monkeypatch, _make_collection_raw(error=True, message='collection unavailable')
+        )
+        with pytest.raises(WebSourceException) as exc_info:
+            await PixivCommon.query_collection('9001')
+
+        assert exc_info.value.status_code == 400
+        assert 'Query collection failed' in exc_info.value.message
+        assert 'collection unavailable' in exc_info.value.message
+
+    async def test_query_top_collections_api_error(self, monkeypatch: pytest.MonkeyPatch):
+        # 首页接口与详情接口遵循相同的业务错误转换约定
+        from src.exception import WebSourceException
+        from src.utils.pixiv_api import PixivCommon
+
+        self._patch_request(
+            monkeypatch, _make_top_collections_raw(error=True, message='top collections unavailable')
+        )
+        with pytest.raises(WebSourceException) as exc_info:
+            await PixivCommon.query_top_collections()
+
+        assert exc_info.value.status_code == 400
+        assert 'Query top collections failed' in exc_info.value.message
+        assert 'top collections unavailable' in exc_info.value.message
+
+
 class TestPixivModel:
     """数据模型纯本地核验(无网络请求)"""
 
@@ -1512,3 +1898,161 @@ class TestPixivModel:
         )
         data_reupload = PixivIllustData.model_validate(raw_reupload)
         assert data_reupload.body.reuploadDate == '2021-03-01T12:00:00+09:00'
+
+    def test_collection_illust_ids_preserve_thumbnail_order(self):
+        # 返回顺序必须对应源站缩略图列表, 集合相等校验不得改变公开结果顺序
+        from src.utils.pixiv_api.model import PixivCollection
+
+        raw = _make_collection_raw()
+        raw['body']['thumbnails']['illust'] = [
+            _make_collection_illust(pid) for pid in ('3001', '1002', '2003')
+        ]
+        raw['body']['data']['detail']['tiles'] = [
+            _make_collection_tile(pid) for pid in ('2003', '3001', '1002')
+        ]
+
+        collection = PixivCollection.model_validate(raw)
+        assert collection.collection_illust_ids == ['3001', '1002', '2003']
+
+    def test_collection_detail(self):
+        # 数字型珍藏册 ID 应字符串化, 详情属性返回唯一的珍藏册条目
+        from src.utils.pixiv_api.model import PixivCollection
+
+        collection = PixivCollection.model_validate(_make_collection_raw(collection_id=9001))
+        assert collection.collection_detail.id == '9001'
+        assert collection.collection_detail.title == 'collection_9001'
+        assert collection.collection_detail.thumbnailImageUrl == 'https://i.pximg.net/collection.jpg'
+
+    def test_collection_tag_romaji_optional(self):
+        # 真实接口允许标签 romaji 为 null, 同时也应保留非空 romanization
+        from src.utils.pixiv_api.model import PixivCollection
+
+        raw = _make_collection_raw()
+        raw['body']['data']['detail']['tags']['tags'] = [
+            {'tag': 'tag_null', 'locked': False, 'deletable': False, 'userId': '1', 'romaji': None},
+            {'tag': 'tag_text', 'locked': False, 'deletable': False, 'userId': '1', 'romaji': 'romanized'},
+        ]
+        collection = PixivCollection.model_validate(raw)
+        assert [x.romaji for x in collection.body.data.detail.tags.tags] == [None, 'romanized']
+
+    @pytest.mark.parametrize('collection_count', [0, 2], ids=['empty', 'multiple'])
+    def test_collection_detail_rejects_ambiguous_thumbnails(self, collection_count: int):
+        # 详情无法对应唯一珍藏册时应明确失败, 不得任意取第一项或返回空
+        from src.utils.pixiv_api.model import PixivCollection
+
+        raw = _make_collection_raw()
+        raw['body']['thumbnails']['collection'] = [
+            _make_collection_item(9001 + index) for index in range(collection_count)
+        ]
+        collection = PixivCollection.model_validate(raw)
+        with pytest.raises(ValueError, match='Invalid collection detail'):
+            _ = collection.collection_detail
+
+    def test_collection_illust_field_mapping(self):
+        # 珍藏册作品 ID 与四档数字别名 URL 均应映射到公开模型字段
+        from src.utils.pixiv_api.model import PixivCollection
+
+        raw = _make_collection_raw()
+        raw['body']['thumbnails']['illust'] = [_make_collection_illust(3001)]
+        raw['body']['data']['detail']['tiles'] = [_make_collection_tile(3001)]
+        collection = PixivCollection.model_validate(raw)
+
+        illust = collection.body.thumbnails.illust[0]
+        assert illust.id == '3001'
+        assert illust.urls.type_250x250 == 'https://i.pximg.net/3001/250.jpg'
+        assert illust.urls.type_360x360 == 'https://i.pximg.net/3001/360.jpg'
+        assert illust.urls.type_540x540 == 'https://i.pximg.net/3001/540.jpg'
+        assert illust.urls.type_1200x1200 == 'https://i.pximg.net/3001/1200.jpg'
+
+    def test_collection_illust_ids_empty(self):
+        # 无作品 tile 且无作品缩略图是合法空珍藏册
+        from src.utils.pixiv_api.model import PixivCollection
+
+        collection = PixivCollection.model_validate(_make_collection_raw())
+        assert collection.collection_illust_ids == []
+
+    def test_collection_illust_ids_ignore_non_illust_tiles(self):
+        # 文本和非 illust 作品 tile 不参与插画 ID 的集合一致性校验
+        from src.utils.pixiv_api.model import PixivCollection
+
+        raw = _make_collection_raw()
+        raw['body']['thumbnails']['illust'] = [_make_collection_illust(1002)]
+        raw['body']['data']['detail']['tiles'] = [
+            _make_collection_tile(1002),
+            _make_collection_tile(9999, work_type='novel'),
+            _make_collection_tile('text', work_type=None),
+        ]
+        collection = PixivCollection.model_validate(raw)
+        assert collection.collection_illust_ids == ['1002']
+
+    @pytest.mark.parametrize(
+        ('tile_ids', 'thumbnail_ids'),
+        [
+            pytest.param(['1001'], [], id='missing_thumbnail'),
+            pytest.param([], ['1001'], id='missing_tile'),
+        ],
+    )
+    def test_collection_illust_ids_reject_mismatch(self, tile_ids: list[str], thumbnail_ids: list[str]):
+        # tile 与缩略图覆盖的作品集合不一致时表示响应不完整, 应明确失败
+        from src.utils.pixiv_api.model import PixivCollection
+
+        raw = _make_collection_raw()
+        raw['body']['data']['detail']['tiles'] = [_make_collection_tile(pid) for pid in tile_ids]
+        raw['body']['thumbnails']['illust'] = [_make_collection_illust(pid) for pid in thumbnail_ids]
+        collection = PixivCollection.model_validate(raw)
+        with pytest.raises(ValueError, match='Invalid collection illust ids'):
+            _ = collection.collection_illust_ids
+
+    def test_top_collections_field_mapping(self):
+        # 首页普通推荐与标签推荐均保留源站顺序, 数字 ID 统一转换为字符串
+        from src.utils.pixiv_api.model import PixivTopCollections
+
+        raw = _make_top_collections_raw()
+        raw['body']['page'] = {
+            'myCollectionIds': [9001],
+            'recommendCollectionIds': ['9002', 9003],
+            'everyoneCollectionIds': [9004, '9005'],
+            'tagRecommendCollectionIds': [{'tag': 'tag', 'ids': [9006, '9007']}],
+        }
+        result = PixivTopCollections.model_validate(raw)
+
+        assert result.body.thumbnails.collection[0].id == '9001'
+        assert result.body.page.myCollectionIds == ['9001']
+        assert result.body.page.recommendCollectionIds == ['9002', '9003']
+        assert result.body.page.everyoneCollectionIds == ['9004', '9005']
+        assert len(result.body.page.tagRecommendCollectionIds) == 1
+        tag_recommend = result.body.page.tagRecommendCollectionIds[0]
+        assert tag_recommend.tag == 'tag'
+        assert tag_recommend.ids == ['9006', '9007']
+
+    def test_user_profile_empty_collections(self):
+        # profile 接口的空珍藏册列表与其他作品索引一样归一化为空字典
+        from src.utils.pixiv_api.model import PixivUserProfile
+
+        profile = PixivUserProfile.model_validate({
+            'error': False,
+            'message': '',
+            'body': {'illusts': [], 'manga': [], 'novels': [], 'collections': []},
+        })
+        assert profile.body.collections == {}
+
+    def test_user_profile_collection_mapping(self):
+        # profile 中的有效珍藏册与空占位均应保留, 有效条目按共有模型解析
+        from src.utils.pixiv_api.model import PixivUserProfile
+
+        profile = PixivUserProfile.model_validate({
+            'error': False,
+            'message': '',
+            'body': {
+                'illusts': [],
+                'manga': [],
+                'novels': [],
+                'collections': {'9001': _make_collection_item(9001), '9002': None},
+            },
+        })
+        assert set(profile.body.collections) == {'9001', '9002'}
+        collection = profile.body.collections['9001']
+        assert collection is not None
+        assert collection.id == '9001'
+        assert collection.title == 'collection_9001'
+        assert profile.body.collections['9002'] is None

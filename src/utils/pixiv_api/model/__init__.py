@@ -15,6 +15,7 @@ from .artwork import (
     PixivIllustRecommend,
     PixivIllustUgoiraMeta,
 )
+from .collection import PixivCollection, PixivTopCollections
 from .discovery import PixivDiscovery, PixivTop
 from .pixivision import PixivisionArticle, PixivisionIllustrationItem, PixivisionIllustrations
 from .ranking import PixivRanking
@@ -30,6 +31,8 @@ from .user import (
 )
 
 __all__ = [
+    'PixivCollection',
+    'PixivDiscovery',
     'PixivIllustData',
     'PixivIllustPages',
     'PixivIllustUgoiraMeta',
@@ -37,8 +40,8 @@ __all__ = [
     'PixivIllustRecommend',
     'PixivRanking',
     'PixivSearchingResult',
-    'PixivDiscovery',
     'PixivTop',
+    'PixivTopCollections',
     'PixivUserData',
     'PixivUserProfile',
     'PixivUserFull',

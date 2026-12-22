@@ -133,14 +133,10 @@ class PixivIllustPages(BasePixivModel):
 
     @property
     def index_pages(self) -> dict[int, _IllustPageUrl]:
-        if self.error:
-            raise ValueError('Artwork pages data status is error')
         return {index: x.urls for index, x in enumerate(self.body)}
 
     @property
     def type_pages(self) -> _IllustPageTypesUrl:
-        if self.error:
-            raise ValueError('Artwork pages data status is error')
         _pages_data = {
             'original': [x.urls.original for x in self.body],
             'regular': [x.urls.regular for x in self.body],

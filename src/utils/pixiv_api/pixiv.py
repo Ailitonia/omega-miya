@@ -20,6 +20,7 @@ from .api_base import BasePixivAPI
 from .helper import PixivParser
 from .model import (
     PixivBookmark,
+    PixivCollection,
     PixivDiscovery,
     PixivFollowLatestIllust,
     PixivFollowUser,
@@ -31,6 +32,7 @@ from .model import (
     PixivRanking,
     PixivSearchingResult,
     PixivTop,
+    PixivTopCollections,
     PixivUserData,
     PixivUserFull,
     PixivUserProfile,
@@ -106,7 +108,7 @@ class PixivCommon(BasePixivAPI):
             ebd: datetime | None = None,
             csw: bool = False,
             dgw: bool = False,
-            lang_: Literal['zh'] = 'zh'
+            lang_: Literal['zh'] = 'zh',
     ) -> PixivSearchingResult:
         """Pixiv 搜索 (部分参数仅限pixiv高级会员可用)
 
@@ -207,7 +209,7 @@ class PixivCommon(BasePixivAPI):
             *,
             mode: Literal['all', 'safe', 'r18'] = 'safe',
             limit: int = 60,
-            lang: str = 'zh'
+            lang: str = 'zh',
     ) -> PixivDiscovery:
         """获取发现页内容"""
         url = f'{cls._get_root_url()}/ajax/discovery/artworks'  # Pixiv 发现
@@ -224,7 +226,7 @@ class PixivCommon(BasePixivAPI):
             cls,
             *,
             mode: Literal['all'] = 'all',
-            lang: str = 'zh'
+            lang: str = 'zh',
     ) -> PixivTop:
         """获取首页推荐内容"""
         url = f'{cls._get_root_url()}/ajax/top/illust'
@@ -237,13 +239,37 @@ class PixivCommon(BasePixivAPI):
         return recommend_data
 
     @classmethod
+    async def query_collection(cls, cid: str, *, lang: str = 'zh') -> PixivCollection:
+        """获取 Pixiv 珍藏册"""
+        url = f'{cls._get_root_url()}/ajax/collection/{cid}'
+        params = {'lang': lang}
+
+        collection_response = await cls._get_resource_as_json(url=url, params=params)
+        collection_data = PixivCollection.model_validate(collection_response)
+        if collection_data.error:
+            raise WebSourceException(400, f'Query collection failed, {collection_data.message}')
+        return collection_data
+
+    @classmethod
+    async def query_top_collections(cls, *, lang: str = 'zh') -> PixivTopCollections:
+        """获取 Pixiv 珍藏册首页推荐内容"""
+        url = f'{cls._get_root_url()}/ajax/top/collection'
+        params = {'lang': lang}
+
+        top_collection_response = await cls._get_resource_as_json(url=url, params=params)
+        top_collection_data = PixivTopCollections.model_validate(top_collection_response)
+        if top_collection_data.error:
+            raise WebSourceException(400, f'Query top collections failed, {top_collection_data.message}')
+        return top_collection_data
+
+    @classmethod
     async def query_following_user_latest_illust(
             cls,
             page: int,
             *,
             tag: str | None = None,
             mode: Literal['all', 'r18'] = 'all',
-            lang: str = 'zh'
+            lang: str = 'zh',
     ) -> PixivFollowLatestIllust:
         """获取已关注用户最新作品(需要 cookies)"""
         url = f'{cls._get_root_url()}/ajax/follow_latest/illust'
@@ -267,7 +293,7 @@ class PixivCommon(BasePixivAPI):
             rest: Literal['show', 'hide'] = 'show',
             *,
             lang: str = 'zh',
-            version: str | None = None
+            version: str | None = None,
     ) -> PixivBookmark:
         """获取收藏(需要 cookies)"""
         uid = cls._get_default_user_id() if uid is None else uid
@@ -466,16 +492,16 @@ class PixivUser(PixivCommon):
         # p站唯独画师搜索没有做前后端分离, 只能解析页面
         return await PixivParser.parse_user_searching_result_page(content=searching_data)
 
-    async def _query_user_data(self) -> PixivUserData:
+    async def _query_user_data(self, lang: str = 'zh') -> PixivUserData:
         """获取用户基本信息"""
-        params = {'lang': 'zh'}
+        params = {'lang': lang}
 
         user_data = await self._get_resource_as_json(url=self.data_url, params=params)
         return PixivUserData.model_validate(user_data)
 
-    async def _query_user_artwork_data(self) -> PixivUserProfile:
+    async def _query_user_artwork_data(self, lang: str = 'zh') -> PixivUserProfile:
         """获取用户作品信息"""
-        params = {'lang': 'zh'}
+        params = {'lang': lang}
 
         user_artwork_data = await self._get_resource_as_json(url=self.profile_url, params=params)
         return PixivUserProfile.model_validate(user_artwork_data)

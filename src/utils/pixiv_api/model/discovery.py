@@ -66,14 +66,10 @@ class PixivDiscovery(BasePixivModel):
 
     @property
     def recommend_pids(self) -> list[str]:
-        if self.error:
-            raise ValueError('Discovery result status is error')
         return [x.illustId for x in self.body.recommendedIllusts]
 
     @property
     def recommend_illusts(self) -> list[_IllustItem]:
-        if self.error:
-            raise ValueError('Discovery result status is error')
         return self.body.thumbnails.illust
 
 
@@ -149,8 +145,6 @@ class PixivTop(BasePixivModel):
 
     @property
     def recommend_pids(self) -> list[str]:
-        if self.error:
-            raise ValueError('Recommend result status is error')
         return self.body.page.recommend.ids
 
 

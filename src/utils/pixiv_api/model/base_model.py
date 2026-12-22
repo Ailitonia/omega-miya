@@ -36,6 +36,7 @@ class BaseArtworkData(BasePixivModel):
     tags: list[str] = Field(default_factory=list)
     userId: str
     userName: str
+    pixivId: str = Field(default_factory=str)
     profileImageUrl: AnyHttpUrl | None = Field(default=None)
     width: int
     height: int
@@ -43,6 +44,21 @@ class BaseArtworkData(BasePixivModel):
     isBookmarkable: bool
     bookmarkData: _BookmarkData | None = Field(default=None)
     alt: str | None = Field(default=None)
+
+
+class BaseCollectionData(BasePixivModel):
+    """Pixiv 珍藏册共有数据基类"""
+    id: str
+    title: str
+    xRestrict: int
+    tags: list[str] = Field(default_factory=list)
+    userId: str
+    userName: str
+    profileImageUrl: AnyHttpUrl | None = Field(default=None)
+    thumbnailImageUrl: AnyHttpUrl | None = Field(default=None)
+    isBookmarkable: bool
+    bookmarkData: _BookmarkData | None = Field(default=None)
+    status: str
 
 
 class BaseNovelData(BasePixivModel):
@@ -75,6 +91,7 @@ class BaseUserData(BasePixivModel):
     """Pixiv 用户共有数据基类"""
     userId: str
     name: str
+    pixivId: str = Field(default_factory=str)
     isFollowed: bool
     isMypixiv: bool
     isBlocking: bool
@@ -86,6 +103,7 @@ class BaseUserData(BasePixivModel):
 
 __all__ = [
     'BaseArtworkData',
+    'BaseCollectionData',
     'BaseNovelData',
     'BasePixivModel',
     'BaseUserData',
