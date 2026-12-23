@@ -29,7 +29,7 @@ from src.database.internal.artwork_collection import (
     ArtworkRatingStatistic,
     ArtworkReviewRecord,
 )
-from src.resource import clean_ascii_valid_filename
+from src.resource import custom_sanitize_filename
 from src.utils import semaphore_gather
 from .config import ArtworkProxyPathConfig
 from .models import (
@@ -63,13 +63,9 @@ _DATABASE_WRITE_LOCK: asyncio.Lock = asyncio.Lock()
 _META_SNAPSHOT_KEPT_NUM: int = 8
 """每个作品保留的元数据快照数量上限"""
 _CACHE_FILE_NAME_MAX_LENGTH: int = 192
-"""缓存文件名长度上限(为原子写入追加的临时文件名后缀预留空间, 保证最终文件名仍不超系统上限)"""
+"""缓存文件名 UTF-8 字节长度上限(为原子写入追加的临时文件名后缀预留空间, 保证最终文件名仍不超系统上限)"""
 _CACHE_NAME_STEM_MAX_LENGTH: int = _CACHE_FILE_NAME_MAX_LENGTH - 1 - 20 - len('.json.snapshot')
-"""缓存文件名中标识作品的清洗后主干长度上限(为快照分隔点、20 位时间戳与固定后缀预留空间)"""
-_CACHE_NAME_HASH_LENGTH: int = 8
-"""清洗结果仍超长时追加的确定性短哈希长度"""
-_CACHE_NAME_KEPT_SUFFIX_MAX_LENGTH: int = 16
-"""清洗结果二次截断时保留的最后扩展名最大长度(超出时丢弃扩展名)"""
+"""缓存文件名中标识作品的清洗后主干 UTF-8 字节长度上限(为快照分隔点、20 位时间戳与固定后缀预留空间)"""
 
 
 class BaseArtworkProxy(abc.ABC):
@@ -151,17 +147,13 @@ class BaseArtworkProxy(abc.ABC):
 
     @staticmethod
     def _clean_cache_component(component: str, *, max_length: int = _CACHE_FILE_NAME_MAX_LENGTH) -> str:
-        """内部方法, 清洗完整的缓存文件名组件, 保证结果为合法文件名且不超过给定长度"""
-        cleaned = clean_ascii_valid_filename(component)
-        if len(cleaned) <= max_length:
+        """内部方法, 清洗完整的缓存文件名组件, 保证结果合法、幂等且不超过给定 UTF-8 字节长度"""
+        cleaned = custom_sanitize_filename(component)
+        if len(cleaned.encode('utf-8')) <= max_length:
             return cleaned
 
-        # 清洗结果仍超长(如超长标识拼接固定前后缀)时截断主干并追加确定性短哈希, 保留合法短扩展名,
-        # 保证结果原样再次清洗不变
-        suffix = PurePath(cleaned).suffix
-        suffix = suffix if len(suffix) <= _CACHE_NAME_KEPT_SUFFIX_MAX_LENGTH else ''
-        cleaned_hash = hashlib.sha256(cleaned.encode('utf-8')).hexdigest()[:_CACHE_NAME_HASH_LENGTH]
-        return f'{cleaned[:max_length - _CACHE_NAME_HASH_LENGTH - 1 - len(suffix)]}.{cleaned_hash}{suffix}'
+        # 清洗结果仍超长时按给定 UTF-8 字节上限再次清理, 保留长名称的两阶段确定性哈希结构
+        return custom_sanitize_filename(cleaned, max_length=max_length)
 
     @property
     def _cache_name_stem(self) -> str:

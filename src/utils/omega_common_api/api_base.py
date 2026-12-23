@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 from multidict import CIMultiDict
 
 from src.exception import WebSourceException
-from src.resource import clean_ascii_valid_dirname, clean_ascii_valid_filename
+from src.resource import custom_sanitize_dirname, custom_sanitize_filename
 from .types import Cookies, Timeout
 from ..omega_requests import OmegaRequests
 
@@ -598,10 +598,10 @@ class BaseCommonAPI(abc.ABC):
         if not raw_file_name.replace('.', '').strip():
             # 原始名无可用内容(仅由点号与任意空白组成)时回退为带 URL 哈希的唯一文件名, 避免不同 URL 碰撞到同一常量哈希名
             raw_file_name = OmegaRequests.hash_url_file_name(cls.__name__, url=url)
-        file_name = clean_ascii_valid_filename(raw_file_name, max_length=_DOWNLOAD_FILE_NAME_MAX_LENGTH)
+        file_name = custom_sanitize_filename(raw_file_name, max_length=_DOWNLOAD_FILE_NAME_MAX_LENGTH)
 
         if subdir and subdir.strip():
-            file = save_folder(clean_ascii_valid_dirname(subdir), file_name)
+            file = save_folder(custom_sanitize_dirname(subdir), file_name)
         else:
             file = save_folder(file_name)
 

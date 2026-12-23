@@ -12,7 +12,6 @@ import abc
 import hashlib
 import io
 import shutil
-import string
 from collections.abc import Buffer, Callable, Generator, Iterable
 from contextlib import AbstractAsyncContextManager, AbstractContextManager, asynccontextmanager, contextmanager
 from datetime import datetime
@@ -33,6 +32,7 @@ from typing import (
 from uuid import uuid4
 
 import aiofiles
+from pathvalidate import is_valid_filename, sanitize_filename
 
 from src.exception import LocalResourceException
 
@@ -112,110 +112,115 @@ _TEMPORARY_RESOURCE_FOLDER: Path = __ROOT_PATH.joinpath('.tmp')
 # ------------------------------------------------------------------ #
 
 
-_FILE_NAME_SAFE_CHARS = frozenset(string.ascii_letters + string.digits + '-_%.~')
-"""规范文件名中允许的字符集(含百分号编码前缀 '%'、点号 '.' 与截断后缀分隔符 '~', 点号合法性由首尾位置另行约束)"""
-_FILE_NAME_WINDOWS_RESERVED = frozenset(
-    ['CON', 'PRN', 'AUX', 'NUL']
-    + [f'COM{i}' for i in range(1, 10)]
-    + [f'LPT{i}' for i in range(1, 10)]
-)
-"""Windows 保留设备名(按首个点之前的基名判定, 不区分大小写)"""
 _FILE_NAME_MAX_LENGTH: int = 255
-"""文件名长度上限(输出为纯 ASCII, 字符数即字节数)"""
+"""文件名 UTF-8 字节长度上限"""
 _FILE_NAME_KEPT_SUFFIX_MAX_LENGTH: int = 16
-"""文件名扩展名保留长度上限(含前导点, 超出时在变更分支截断为 前缀+'~'+短哈希 形式)"""
+"""扩展名保留 UTF-8 字节长度上限(含前导点, 原始扩展名变化时截断为 前缀+'~'+短哈希 形式)"""
 _FILE_NAME_HASH_SUFFIX_LENGTH: int = 8
 """清洗变更/超长截断时追加的确定性短哈希后缀长度"""
 
 
-def _encode_ascii_char(char: str) -> str:
-    """将单个字符处理为 ASCII 字符"""
-    if (char_len := len(char)) != 1:
-        raise ValueError(f'char 必须为单个字符, 而不是 {char_len} 个')
-
-    if char in _FILE_NAME_SAFE_CHARS:
-        return char
-    return f'%{ord(char):02X}'
+def _sha256_hex(value: str) -> str:
+    return hashlib.sha256(value.encode('utf-8', errors='namereplace')).hexdigest()
 
 
-def clean_ascii_valid_filename(name: str, *, max_length: int = _FILE_NAME_MAX_LENGTH) -> str:
-    """清理并返回 ASCII 字符构成的确定性合法文件名(仅接受 str 输入)
+def _short_hash(value: str) -> str:
+    return _sha256_hex(value)[:_FILE_NAME_HASH_SUFFIX_LENGTH]
 
-    非安全字符按码点百分号编码(如 '中' -> '%4E2D', '/' -> '%2F'), 剥离尾部空白与点混合序列;
-    原始值本身合法时原样返回; 清洗改变了原始值或超出长度上限时, 截断基名并追加原始值的确定性短哈希后缀
-    (保留合法短扩展名), 避免不同原始值碰撞到同一文件名; 基名命中 Windows 设备保留名(含扩展名形式,
-    不区分大小写)时强制编码首字符中和; 原始值无可用内容时回退为原始值 sha256 哈希值。
-    同一输入恒返回同一结果, 清理输出再次清理恒不变(幂等);
-    结果恒为合法文件名: 由 ASCII 安全字符与点号构成、非保留名、非空、不以点结尾、不超过 max_length 字节
-    max_length 默认为 255, 允许 64~255; 下限保证空内容回退时可保留完整 sha256 哈希值
+
+def _is_valid_filename(filename: str, *, max_len: int = _FILE_NAME_MAX_LENGTH) -> bool:
+    normalized = filename.encode('utf-8', errors='replace').decode('utf-8')
+    return normalized == filename and is_valid_filename(filename, max_len=max_len)
+
+
+def _sanitize_filename(filename: str, *, max_len: int = _FILE_NAME_MAX_LENGTH) -> str:
+    # pathvalidate 内部使用严格 UTF-8 编码, 先替换孤立代理字符以保证任意 str 均可处理
+    normalized = filename.encode('utf-8', errors='replace').decode('utf-8')
+    sanitized = sanitize_filename(normalized, max_len=max_len, validate_after_sanitize=False)
+    if sanitized and not _is_valid_filename(sanitized, max_len=max_len):
+        # 清理前导空白等字符后可能新形成保留名或尾部点/空白, 需再次清理
+        sanitized = sanitize_filename(sanitized, max_len=max_len, validate_after_sanitize=False)
+    return sanitized
+
+
+def _truncate_utf8(value: str, max_length: int) -> str:
+    """按 UTF-8 字节数截断字符串, 丢弃末尾不完整的字符"""
+    return value.encode('utf-8')[:max_length].decode('utf-8', errors='ignore')
+
+
+def custom_sanitize_filename(filename: str, *, max_length: int = _FILE_NAME_MAX_LENGTH) -> str:
+    """清理并返回确定性合法文件名(仅接受 str 输入)
+
+    合法原始值原样返回; 清理变更或超限时保留短扩展名并追加原始值的确定性短哈希,
+    结果不超过 max_length UTF-8 字节, 同一输入结果确定且再次清理不变;
+    max_length 默认 255, 允许 64~255
     """
-    if not isinstance(name, str):
-        raise ValueError(f'name 必须为 str 类型, 而不是 {type(name).__name__} 类型')
+    if not isinstance(filename, str):
+        raise ValueError(f'filename 必须为 str 类型, 而不是 {type(filename).__name__} 类型')
     if not isinstance(max_length, int) or not 64 <= max_length <= _FILE_NAME_MAX_LENGTH:
         raise ValueError(f'max_length 必须为 64~{_FILE_NAME_MAX_LENGTH} 之间的 int, 而不是 {max_length!r}')
 
     # 剥离尾部空白与点混合序列
-    stripped = name.rstrip('. ')
+    stripped = filename.rstrip('. ')
     if not stripped:
         # 原始值无可用内容, 回退为原始值的确定性哈希文件名
-        return hashlib.sha256(name.encode('utf-8', errors='namereplace')).hexdigest()
+        return _sha256_hex(filename)
+    if _is_valid_filename(filename, max_len=max_length):
+        return filename
 
-    # 在最后一个点处切分基名与后缀(前导点名字无后缀, 基名内点号为合法字符不编码), 后缀保留前导点
+    # 在最后一个点处切分基名与后缀(前导点名字无后缀), 后缀保留前导点
     if (dot_index := stripped.rfind('.')) > 0:
         raw_stem, raw_suffix = stripped[:dot_index], stripped[dot_index:]
     else:
         raw_stem, raw_suffix = stripped, ''
 
-    stem = ''.join(_encode_ascii_char(char) for char in raw_stem)
-    suffix = ''.join(_encode_ascii_char(char) for char in raw_suffix)
+    stem = _sanitize_filename(raw_stem)
+    suffix = _sanitize_filename(raw_suffix)
 
-    # 基名命中 Windows 设备保留名(按首个点之前的部分判定)时强制编码首字符中和
-    if stem.upper().split('.')[0] in _FILE_NAME_WINDOWS_RESERVED:
-        stem = f'%{ord(stem[0]):02X}{stem[1:]}'
-
-    if (cleaned := f'{stem}{suffix}') == name and len(cleaned) <= max_length:
-        # 未改变原始值且长度未超限时原样返回
+    # 未改变原始值且验证通过原样返回
+    if (cleaned := f'{stem}{suffix}') == filename and _is_valid_filename(cleaned, max_len=max_length):
         return cleaned
 
-    # 清洗改变了原始值或超出长度上限时, 截断基名并追加确定性短哈希后缀(保留合法短扩展名),
-    # 避免不同原始值碰撞到同一文件名, 且总长度不超过上限
-    if len(suffix) > _FILE_NAME_KEPT_SUFFIX_MAX_LENGTH:
-        suffix_hash = hashlib.sha256(suffix.encode('utf-8')).hexdigest()[:_FILE_NAME_HASH_SUFFIX_LENGTH]
-        suffix = f'{suffix[:_FILE_NAME_KEPT_SUFFIX_MAX_LENGTH - _FILE_NAME_HASH_SUFFIX_LENGTH - 1]}~{suffix_hash}'
-    name_hash = hashlib.sha256(name.encode('utf-8', errors='namereplace')).hexdigest()
-    stem_budget = max_length - 1 - _FILE_NAME_HASH_SUFFIX_LENGTH - len(suffix)
-    return f'{stem[:stem_budget]}.{name_hash[:_FILE_NAME_HASH_SUFFIX_LENGTH]}{suffix}'
+    # 清洗改变了原始值或超出长度上限时, 按 UTF-8 字节预算截断基名并追加确定性短哈希后缀,
+    # 保留合法短扩展名, 避免不同原始值碰撞到同一文件名
+    if suffix != raw_suffix or len(suffix.encode('utf-8')) > _FILE_NAME_KEPT_SUFFIX_MAX_LENGTH:
+        suffix = _sanitize_filename(raw_suffix, max_len=_FILE_NAME_KEPT_SUFFIX_MAX_LENGTH)
+        suffix_prefix = _truncate_utf8(
+            suffix, _FILE_NAME_KEPT_SUFFIX_MAX_LENGTH - _FILE_NAME_HASH_SUFFIX_LENGTH - 1,
+        )
+        suffix = f'{suffix_prefix}~{_short_hash(raw_suffix)}'
+
+    stem_budget = max_length - 1 - _FILE_NAME_HASH_SUFFIX_LENGTH - len(suffix.encode('utf-8'))
+    stem = _sanitize_filename(_truncate_utf8(stem, stem_budget))
+    return f'{stem}.{_short_hash(filename)}{suffix}'
 
 
-def clean_ascii_valid_dirname(name: str) -> str:
-    """清理并返回 ASCII 字符构成的确定性合法目录名(不允许嵌套子目录, 仅接受 str 输入)
+def custom_sanitize_dirname(dirname: str) -> str:
+    """清理并返回确定性合法单层目录名(仅接受 str 输入)
 
-    剥离首尾空白与点混合序列, 非安全字符按码点百分号编码后直接返回, 变更不追加哈希后缀
-    (同编码结果的不同原始值可能碰撞到同一目录名, 调用方需自行保证输入可分);
-    命中 Windows 设备保留名(含扩展名形式, 不区分大小写)时强制编码首字符中和;
-    空结果与超长输入回退为原始值 sha256 哈希值。
-    同一输入恒返回同一结果, 清理输出再次清理恒不变(幂等);
-    结果恒为合法目录名: 由 ASCII 安全字符与点号构成、非保留名、非空、不以点结尾、不超过 255 字节
+    合法原始值原样返回; 清理变更或超限时追加原始值的确定性短哈希,
+    结果不含路径分隔符、不超过 255 UTF-8 字节, 同一输入结果确定且再次清理不变
     """
-    if not isinstance(name, str):
-        raise ValueError(f'name 必须为 str 类型, 而不是 {type(name).__name__} 类型')
+    if not isinstance(dirname, str):
+        raise ValueError(f'dirname 必须为 str 类型, 而不是 {type(dirname).__name__} 类型')
 
-    # 剥离首尾的空白与点混合序列
-    stripped = name.strip('. ')
+    # 剥离尾部空白与点混合序列
+    stripped = dirname.rstrip('. ')
+    if not stripped:
+        return f'~{_short_hash(dirname)}'
+    if _is_valid_filename(dirname):
+        return dirname
 
-    # 清理命名字符
-    cleaned = ''.join(_encode_ascii_char(char) for char in stripped)
+    # 按单个文件名清理以移除所有路径分隔符
+    cleaned = _sanitize_filename(stripped)
 
-    # 命中 Windows 设备保留名(按首个点之前的部分判定)时强制编码首字符中和
-    if cleaned.upper().split('.')[0] in _FILE_NAME_WINDOWS_RESERVED:
-        cleaned = f'%{ord(cleaned[0]):02X}{cleaned[1:]}'
-
-    # 清理后目录名非空且长度未超限时直接返回
-    if cleaned and len(cleaned) <= _FILE_NAME_MAX_LENGTH:
+    # 未改变原始值且验证通过原样返回
+    if cleaned == dirname and _is_valid_filename(cleaned):
         return cleaned
 
-    # 其他情况(空结果/超长)均回退为原始值的确定性哈希目录名
-    return hashlib.sha256(name.encode('utf-8', errors='namereplace')).hexdigest()
+    # 其他情况(空结果/改变原始值)均按 UTF-8 字节预算截断并追加原始值的短哈希
+    stem_budget = _FILE_NAME_MAX_LENGTH - 1 - _FILE_NAME_HASH_SUFFIX_LENGTH
+    return f'{_truncate_utf8(cleaned, stem_budget)}~{_short_hash(dirname)}'
 
 
 # ------------------------------------------------------------------ #
@@ -815,6 +820,6 @@ __all__ = [
     'ResourceNotFolderError',
     'ResourceNotFileError',
     'ResourcePathOutOfRootError',
-    'clean_ascii_valid_dirname',
-    'clean_ascii_valid_filename',
+    'custom_sanitize_filename',
+    'custom_sanitize_dirname',
 ]

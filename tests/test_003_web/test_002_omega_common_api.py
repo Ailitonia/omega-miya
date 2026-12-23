@@ -540,7 +540,7 @@ class TestDownloadResource:
     async def test_download_invalid_chars_sanitized(
             self, api_impl: 'type[BaseCommonAPI]', test_server: SimpleNamespace, save_folder: 'AnyResource',
     ):
-        """Windows 非法字符按码点百分号编码, 清洗改变原始值时追加确定性短哈希后缀"""
+        """Windows 非法字符由 pathvalidate 移除, 清洗改变原始值时追加确定性短哈希后缀"""
         file = await api_impl._download_resource(
             save_folder,
             f'{test_server.base_url}/download_file/pic.jpg',
@@ -549,7 +549,7 @@ class TestDownloadResource:
 
         expected_suffix = hashlib.sha256(b'bad<>name.bin').hexdigest()[:8]
 
-        assert file.name == f'bad%3C%3Ename.{expected_suffix}.bin'
+        assert file.name == f'badname.{expected_suffix}.bin'
         assert file.path.read_bytes() == _DOWNLOAD_PAYLOAD
 
     @pytest.mark.parametrize(
@@ -595,14 +595,16 @@ class TestDownloadResource:
             self, api_impl: 'type[BaseCommonAPI]', test_server: SimpleNamespace,
             tmp_path: Path, save_folder: 'AnyResource',
     ):
-        """subdir 中路径分隔符按码点百分号编码, 不形成嵌套子目录, 防止经子目录逃逸"""
+        """subdir 中路径分隔符被移除并追加短哈希, 不形成嵌套子目录, 防止经子目录逃逸"""
         file = await api_impl._download_resource(
             save_folder,
             f'{test_server.base_url}/download_file/pic.jpg',
             subdir='a/b',
         )
 
-        assert file.path == tmp_path / 'a%2Fb' / 'pic.jpg'
+        expected_suffix = hashlib.sha256(b'a/b').hexdigest()[:8]
+
+        assert file.path == tmp_path / f'ab~{expected_suffix}' / 'pic.jpg'
         assert not tmp_path.joinpath('a').exists()
 
     @pytest.mark.parametrize('subdir', ['', '   '], ids=['empty', 'whitespace_only'])
@@ -659,7 +661,7 @@ class TestDownloadResource:
     @pytest.mark.parametrize(
         'custom_file_name',
         ['x' * 240 + '.bin', '中' * 80 + '.bin'],
-        ids=['plain_long', 'percent_encoded_long'],
+        ids=['plain_long', 'unicode_long'],
     )
     @pytest.mark.parametrize('stream_download', [False, True], ids=['buffered', 'stream'])
     async def test_download_long_file_name_bounded_for_temp_write(
@@ -673,7 +675,7 @@ class TestDownloadResource:
             stream_download=stream_download,
         )
 
-        assert len(file.name) <= 192
+        assert len(file.name.encode('utf-8')) <= 192
         assert file.path.read_bytes() == _DOWNLOAD_PAYLOAD
         assert not any(
             path.name.endswith(('.tmp', '.DOWNLOADING_TMP'))

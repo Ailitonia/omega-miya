@@ -25,9 +25,8 @@ MySQL/PostgreSQL/SQLite backends.
 - `src/exception.py` - `OmegaException` base class and the project exception hierarchy.
 - `src/resource.py` - resource path abstraction. Defines `BaseResource` (plus `AnyResource`, `DataResource`,
   `LogFileResource`, `StaticResource`, `TemporaryResource`) and the optional file-hosting `BaseResourceHostProtocol`,
-  along with the
-  module-level ASCII percent-encoding filename sanitization helpers `clean_ascii_valid_filename` /
-  `clean_ascii_valid_dirname`.
+  along with pathvalidate-based, Unicode-preserving filename and directory name sanitization helpers
+  `custom_sanitize_filename` / `custom_sanitize_dirname`, with deterministic hashes and UTF-8 byte-length limits.
 - `src/database` - database layer.
     - `config.py` - reads `DATABASE` env and builds the SQLAlchemy async URL.
     - `connector.py` - creates `AsyncEngine` and `async_sessionmaker` on import.

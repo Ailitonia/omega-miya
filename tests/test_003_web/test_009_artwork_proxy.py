@@ -20,6 +20,7 @@ from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from pathvalidate import is_valid_filename
 
 from tests.test_003_web.helpers import patch_module_time
 
@@ -108,15 +109,15 @@ _LONG_AID = 'x' * 300
 
 
 def assert_valid_cache_name(name: str, *, suffix: str) -> None:
-    """校验缓存文件名组件: 保留给定后缀, 且为 ASCII、单层、不超长、再次清洗不变的合法文件名"""
-    from src.resource import clean_ascii_valid_filename
+    """校验缓存文件名组件: 保留给定后缀, 且为单层、不超 UTF-8 字节上限、再次清洗不变的合法文件名"""
+    from src.resource import custom_sanitize_filename
 
     assert name.endswith(suffix), name
-    assert name.isascii(), name
-    assert len(name) <= 255, name
+    assert is_valid_filename(name, max_len=255), name
+    assert len(name.encode('utf-8')) <= 255, name
     assert '/' not in name, name
     assert '\\' not in name, name
-    assert clean_ascii_valid_filename(name) == name, name
+    assert custom_sanitize_filename(name) == name, name
 
 
 def patch_incrementing_datetime(
@@ -313,7 +314,7 @@ class TestBasicInterface:
     def test_init_cache_file_names_bounded_and_legal(
             self, proxy_factory: SimpleNamespace, isolated_temporary_root: Path, aid: str,
     ):
-        """非法字符 aid 的元数据缓存文件名对最终完整组件统一清洗: ASCII、单层路径、不超长且幂等"""
+        """非法字符 aid 的元数据缓存文件名对最终完整组件统一清洗: Unicode、单层路径、字节限长且幂等"""
         proxy = proxy_factory.cls(aid)
 
         components = (
@@ -336,21 +337,25 @@ class TestBasicInterface:
         assert composed.s_aid != decomposed.s_aid
         assert composed.meta_file.name != decomposed.meta_file.name
 
-    def test_long_aid_cache_file_names_bounded(self, proxy_factory: SimpleNamespace, isolated_temporary_root: Path):
-        """超长 aid 及其 pool/user 标识拼接固定前后缀后, 最终组件仍合法且不超限"""
-        proxy = proxy_factory.cls(_LONG_AID)
+    @pytest.mark.parametrize('aid', [_LONG_AID, '中' * 200], ids=['ascii', 'unicode'])
+    def test_long_aid_cache_file_names_bounded(
+            self, proxy_factory: SimpleNamespace, isolated_temporary_root: Path, aid: str,
+    ):
+        """超长 aid 及其 pool/user 标识拼接固定前后缀后, 最终组件仍合法且不超 UTF-8 字节上限"""
+        proxy = proxy_factory.cls(aid)
         snapshot_pattern = re.compile(rf'{re.escape(proxy._cache_name_stem)}\.\d{{20}}\.json\.snapshot')
-        assert len(proxy.meta_file_date_snapshot.name) <= 192
+        assert len(proxy.meta_file_date_snapshot.name.encode('utf-8')) <= 192
         assert snapshot_pattern.fullmatch(proxy.meta_file_date_snapshot.name) is not None
 
         components = (
             (proxy.meta_file, '.json'),
             (proxy.meta_file_date_snapshot, '.json.snapshot'),
-            (proxy_factory.cls._get_pool_meta_file(pool_id=f'p{_LONG_AID}'), '.json'),
-            (proxy_factory.cls._get_user_meta_file(uid=f'u{_LONG_AID}'), '.json'),
+            (proxy_factory.cls._get_pool_meta_file(pool_id=f'p{aid}'), '.json'),
+            (proxy_factory.cls._get_user_meta_file(uid=f'u{aid}'), '.json'),
         )
 
         for file, suffix in components:
+            assert len(file.name.encode('utf-8')) <= 192
             assert_valid_cache_name(file.name, suffix=suffix)
 
     def test_i_aid_decimal(self, proxy_factory: SimpleNamespace):
@@ -456,16 +461,16 @@ class TestBasicInterface:
         assert re.fullmatch(r'123\.\d{20}\.json\.snapshot', snapshot.name) is not None
 
     def test_pool_meta_file_cleans_pool_id(self, proxy_factory: SimpleNamespace):
-        """固定前后缀与 pool_id 拼成最终完整组件后统一清洗(非法字符百分号编码 + 短哈希)"""
+        """固定前后缀与 pool_id 拼成最终完整组件后统一清洗(非法字符移除 + 短哈希)"""
         file = proxy_factory.cls._get_pool_meta_file(pool_id='a/b')
         expected_hash = hashlib.sha256(b'pool_a/b.json').hexdigest()[:8]
-        assert file.name == f'pool_a%2Fb.{expected_hash}.json'
+        assert file.name == f'pool_ab.{expected_hash}.json'
 
     def test_user_meta_file_cleans_uid(self, proxy_factory: SimpleNamespace):
         """固定前后缀与 uid 拼成最终完整组件后统一清洗, 清洗后不产生路径嵌套"""
         file = proxy_factory.cls._get_user_meta_file(uid='../x')
         expected_hash = hashlib.sha256(b'user_../x.json').hexdigest()[:8]
-        assert file.name == f'user_..%2Fx.{expected_hash}.json'
+        assert file.name == f'user_..x.{expected_hash}.json'
 
     def test_all_exports_complete(self):
         """__all__ 须导出全部已注册 proxy 类(含 BilibiliDynamic/TweetPic)"""
@@ -737,14 +742,15 @@ class TestPageFiles:
     async def test_save_page_cleans_file_ext(
             self, proxy_factory: SimpleNamespace, isolated_temporary_root: Path,
     ):
-        """扩展名不再单独清洗, 与作品标识/页码拼成完整组件后统一清洗(非法字符百分号编码 + 短哈希)"""
+        """扩展名不再单独清洗, 与作品标识/页码拼成完整组件后统一清洗(非法字符移除 + 短哈希)"""
         proxy_factory.hooks.query.return_value = make_artwork_data(ext='a/b')
         proxy = proxy_factory.cls('123')
 
         result = await proxy.get_page_file()
 
         expected_hash = hashlib.sha256(b'123_regular_p0.a/b').hexdigest()[:8]
-        assert result.name == f'123_regular_p0.{expected_hash}.a%2Fb'
+        expected_suffix_hash = hashlib.sha256(b'.a/b').hexdigest()[:8]
+        assert result.name == f'123_regular_p0.{expected_hash}.ab~{expected_suffix_hash}'
         assert result.is_file
 
     async def test_save_page_long_aid_writes_bounded_name(
