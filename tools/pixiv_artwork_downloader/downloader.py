@@ -15,10 +15,9 @@ from itertools import count
 from typing import TYPE_CHECKING, Literal
 
 from nonebot.log import logger
-from pathvalidate import sanitize_filename
 
 from src.exception import WebSourceException
-from src.resource import BaseResource, TemporaryResource
+from src.resource import BaseResource, TemporaryResource, custom_sanitize_filename
 from src.service.artwork_proxy import PixivArtworkProxy
 from src.utils.pixiv_api import PixivUser
 from src.utils.process_utils import semaphore_gather
@@ -346,7 +345,7 @@ class PixivArtworkDownloader:
 
         output_file_name = f'user_{user_id}_artworks_{datetime.now().strftime("%Y%m%d-%H%M%S")}.txt'
         meta_file_name = f'user_{user_id}_meta_{datetime.now().strftime("%Y%m%d-%H%M%S")}.json'
-        user_friendly_name_file_name = sanitize_filename(f'{user_data.name}.NAME')
+        user_friendly_name_file_name = custom_sanitize_filename(f'{user_data.name}.NAME')
         self.set_output_file(category='user', filename=output_file_name)
 
         # 获取用户所有作品信息
@@ -361,8 +360,8 @@ class PixivArtworkDownloader:
         # 保存用户 meta 信息
         async with download_folder(meta_file_name).async_open('w', encoding='utf-8') as maf:
             await maf.write(user_data.model_dump_json())
-        async with download_folder(user_friendly_name_file_name).async_open('w', encoding='utf-8') as naf:
-            await naf.write(f'{user_data.name} @ {datetime.now().strftime("%Y-%m-%d")}')
+        async with download_folder(user_friendly_name_file_name).async_open('a', encoding='utf-8') as naf:
+            await naf.write(f'{user_data.name} @ {datetime.now().strftime("%Y-%m-%d %H:%M:%S")}\n')
 
         # 执行下载
         logger.info(f'Querying user(uid={user_id}, {user_data.name}) artworks data completed, start downloading...')
