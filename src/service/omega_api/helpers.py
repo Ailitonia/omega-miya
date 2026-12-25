@@ -29,10 +29,9 @@ def return_standard_api_result[**P, T1, T2, R: Any](
 
     @wraps(func)
     async def _wrapper(*args: P.args, **kwargs: P.kwargs) -> StandardOmegaAPIReturn[R]:
-        result: StandardOmegaAPIReturn[R]
         try:
             func_result = await func(*args, **kwargs)
-            result = StandardOmegaAPIReturn(error=False, body=func_result, message='success')
+            return StandardOmegaAPIReturn(error=False, body=func_result, message='success')
         except HTTPException:
             # 放行 handler 主动抛出的 HTTPException, 保留其 HTTP 状态码语义
             raise
@@ -42,8 +41,7 @@ def return_standard_api_result[**P, T1, T2, R: Any](
                 f'<lc>Omega API</lc> | <ly>{module.__name__ if module is not None else "Unknown"}.'
                 f'{func.__name__}</ly> <c>></c> <r>Exception {e.__class__.__name__}</r>: {e}'
             )
-            result = StandardOmegaAPIReturn(error=True, body=None, message='internal error')
-        return result
+            return StandardOmegaAPIReturn(error=True, body=None, message='internal error')
 
     return _wrapper
 

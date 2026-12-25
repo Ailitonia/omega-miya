@@ -231,6 +231,21 @@ class OmegaAPI(_RouteRegisterMixin):
         return dump_json_as(list[tuple[str, str]], sorted_pairs)
 
     @classmethod
+    def _build_sign_message(
+            cls,
+            app_name: str,
+            method: str,
+            path: str,
+            timestamp: int | str,
+            params: Mapping[str, str],
+            body: bytes,
+    ) -> str:
+        """构造签名消息"""
+        params_json = cls._normalize_sign_params(params)
+        body_hash = sha256(body).hexdigest()
+        return f'{app_name}.{method.upper()}.{path}.{timestamp}.{params_json}.{body_hash}'
+
+    @classmethod
     def sign_params_hmac(
         cls,
         key: str,
@@ -263,9 +278,7 @@ class OmegaAPI(_RouteRegisterMixin):
         注意: 每次请求(包括重试)都应重新生成时间戳与签名, 相同的签名在时间戳有效期内再次使用会被服务端拒绝(防重放)
         """
         timestamp = int(time.time()) if timestamp is None else timestamp
-        params_json = cls._normalize_sign_params(params)
-        body_hash = sha256(body).hexdigest()
-        sign_message = f'{app_name}.{method.upper()}.{path}.{timestamp}.{params_json}.{body_hash}'
+        sign_message = cls._build_sign_message(app_name, method, path, timestamp, params, body)
         app_key = cls._derive_app_key(key, app_name)
         hmac_obj = hmac.new(app_key.encode(), sign_message.encode(), sha256)
         return timestamp, hmac_obj.hexdigest()
@@ -292,9 +305,7 @@ class OmegaAPI(_RouteRegisterMixin):
             # compare_digest 不接受非 ASCII 字符串, 非 ASCII 签名直接判定为非法
             return False
 
-        params_json = self._normalize_sign_params(params)
-        body_hash = sha256(body).hexdigest()
-        sign_message = f'{self._app_name}.{method.upper()}.{path}.{timestamp}.{params_json}.{body_hash}'
+        sign_message = self._build_sign_message(self._app_name, method, path, timestamp, params, body)
         hmac_obj = hmac.new(self._api_key.encode(), sign_message.encode(), sha256)
         return hmac.compare_digest(hmac_obj.hexdigest(), signature)
 
@@ -325,13 +336,14 @@ class OmegaAPI(_RouteRegisterMixin):
         request._body = bytes(request_body)
         return request._body
 
-    def _log_rejected(self, request: Request, reason: str) -> None:
-        """记录校验失败的审计日志"""
+    def _reject_request(self, request: Request, reason: str, status_code: int = 403) -> JSONResponse:
+        """记录校验失败的审计日志并返回拒绝响应"""
         client_host = request.client.host if request.client is not None else 'unknown'
         logger.opt(colors=True).warning(
             f'{self.color_log_prefix} rejected <ly>{request.method}</ly> '
             f'<u>{request.url.path}</u> from <lc>{client_host}</lc>: {reason}'
         )
+        return JSONResponse({'error': True, 'message': reason}, status_code=status_code)
 
     def _init_sub_app(self) -> FastAPI:
         """初始化子应用"""
@@ -357,41 +369,34 @@ class OmegaAPI(_RouteRegisterMixin):
             # 请求 App 名称校验
             request_app = request.headers.get(APP_HEADER_KEY, None)
             if request_app is None or request_app != self._app_name:
-                self._log_rejected(request, 'Invalid Request App')
-                return JSONResponse({'error': True, 'message': 'Invalid Request App'}, status_code=403)
+                return self._reject_request(request, 'Invalid Request App')
 
             # 请求时间戳校验
             request_timestamp = request.headers.get(TIMESTAMP_HEADER_KEY, None)
             if request_timestamp is None:
-                self._log_rejected(request, 'Timestamp Not Provided')
-                return JSONResponse({'error': True, 'message': 'Timestamp Not Provided'}, status_code=403)
+                return self._reject_request(request, 'Timestamp Not Provided')
             # 验证时间戳是否在合理范围内(±请求时间戳允许的最大偏差秒数内)
             # 限制数字串长度以避免超长整数触发 int() 异常
             if not request_timestamp.isdecimal() or len(request_timestamp) > 16:
-                self._log_rejected(request, 'Invalid Timestamp')
-                return JSONResponse({'error': True, 'message': 'Invalid Timestamp'}, status_code=403)
+                return self._reject_request(request, 'Invalid Timestamp')
             if abs(int(time.time()) - int(request_timestamp)) > _TIMESTAMP_EXPIRE_SECONDS:
-                self._log_rejected(request, 'Invalid Timestamp')
-                return JSONResponse({'error': True, 'message': 'Invalid Timestamp'}, status_code=403)
+                return self._reject_request(request, 'Invalid Timestamp')
 
             # 请求签名校验(包含请求体哈希, 防止请求体被篡改或重放)
             token = request.headers.get(TOKEN_HEADER_KEY, None)
             if token is None:
-                self._log_rejected(request, 'Token Not Provided')
-                return JSONResponse({'error': True, 'message': 'Token Not Provided'}, status_code=403)
+                return self._reject_request(request, 'Token Not Provided')
 
             # 请求体大小限制: 先依据 Content-Length 快速拒绝, 再通过流式读取强制上限, 防止超大请求体耗尽内存
             content_length = request.headers.get('content-length')
             if content_length is not None and (
                 not content_length.isdecimal() or int(content_length) > _REQUEST_BODY_MAX_SIZE
             ):
-                self._log_rejected(request, 'Payload Too Large')
-                return JSONResponse({'error': True, 'message': 'Payload Too Large'}, status_code=413)
+                return self._reject_request(request, 'Payload Too Large', status_code=413)
 
             body = await self._read_request_body(request, _REQUEST_BODY_MAX_SIZE)
             if body is None:
-                self._log_rejected(request, 'Payload Too Large')
-                return JSONResponse({'error': True, 'message': 'Payload Too Large'}, status_code=413)
+                return self._reject_request(request, 'Payload Too Large', status_code=413)
 
             if not await self.async_verify_params_hmac(
                 token,
@@ -401,13 +406,11 @@ class OmegaAPI(_RouteRegisterMixin):
                 request.query_params,
                 body,
             ):
-                self._log_rejected(request, 'Invalid Token')
-                return JSONResponse({'error': True, 'message': 'Invalid Token'}, status_code=403)
+                return self._reject_request(request, 'Invalid Token')
 
             # 防重放校验, 已使用过的合法签名在缓存有效期内将被拒绝
             if self._is_replayed_signature(token):
-                self._log_rejected(request, 'Replayed Token')
-                return JSONResponse({'error': True, 'message': 'Replayed Token'}, status_code=403)
+                return self._reject_request(request, 'Replayed Token')
 
             return await call_next(request)
 
@@ -439,7 +442,7 @@ class OmegaAPI(_RouteRegisterMixin):
         target_dir.raise_not_dir()
         prefix = f'/{self._normalize_mount_str(prefix)}' if prefix else ''
         path = f'/{self._normalize_mount_str(path)}' if path else ''
-        mount_path = f'{prefix.strip()}{path.strip()}'.strip()
+        mount_path = f'{prefix}{path}'
         if not mount_path:
             raise ValueError('path and prefix can not both be empty')
 
