@@ -17,9 +17,9 @@ import time
 from typing import TYPE_CHECKING, ClassVar
 
 import qrcode
-from Cryptodome.Cipher import PKCS1_OAEP
-from Cryptodome.Hash import SHA256
-from Cryptodome.PublicKey import RSA
+from Crypto.Cipher import PKCS1_OAEP
+from Crypto.Hash import SHA256
+from Crypto.PublicKey import RSA
 from lxml import etree
 from nonebot.log import logger
 from nonebot.utils import run_sync

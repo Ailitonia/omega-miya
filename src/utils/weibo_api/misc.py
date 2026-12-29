@@ -17,10 +17,10 @@ from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
 import ujson
-from Cryptodome.Cipher import AES, PKCS1_OAEP
-from Cryptodome.Hash import SHA256
-from Cryptodome.PublicKey import RSA
-from Cryptodome.Util.Padding import pad
+from Crypto.Cipher import AES, PKCS1_OAEP
+from Crypto.Hash import SHA256
+from Crypto.PublicKey import RSA
+from Crypto.Util.Padding import pad
 
 from src.utils import OmegaRequests
 from .consts import (

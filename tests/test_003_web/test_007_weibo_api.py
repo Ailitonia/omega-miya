@@ -461,7 +461,7 @@ class TestMakeBdPayload:
 
     def test_umd_public_key_der_importable(self) -> None:
         """内置公钥 DER 应可导入为 1024 位 RSA 公钥"""
-        from Cryptodome.PublicKey import RSA
+        from Crypto.PublicKey import RSA
 
         from src.utils.weibo_api.consts import UMD_PUBLIC_KEY_DER
 

@@ -842,7 +842,8 @@ class TestEnvelopeEncryption:
     """认证加密信封 (`encrypt` / `decrypt`) 测试"""
 
     @pytest.fixture(params=['aes128', 'aes192', 'aes256', 'chacha20'], scope='module')
-    def encryptor(self, request: pytest.FixtureRequest, aes128, aes192, aes256, chacha20) -> Any:
+    @classmethod
+    def encryptor(cls, request: pytest.FixtureRequest, aes128, aes192, aes256, chacha20) -> Any:
         """加密实例, 覆盖 AES 各版本的 GCM 与 ChaCha20-Poly1305"""
         encryptors = {'aes128': aes128, 'aes192': aes192, 'aes256': aes256, 'chacha20': chacha20}
         return encryptors[request.param]
